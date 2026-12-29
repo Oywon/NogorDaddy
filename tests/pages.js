@@ -64,24 +64,46 @@ try {
   await a.fill('#rounds', '1');
   await click(a, 'apply');
   await a.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await click(a, 'copyCode');
+  assert.equal(await a.inputValue('#link'), code);
+  await click(a, 'close');
   await click(a, 'copy');
   const invite = await a.inputValue('#link');
   assert.equal(invite, url + '?room=' + code);
   await click(a, 'close');
-  const b = await player(invite, true);
-  assert.equal(await b.inputValue('#code'), code);
+  const b = await player(url, true);
+  await click(b, 'join');
   await b.fill('#nick', 'Guest');
+  await b.press('#nick', 'Enter');
+  assert.equal(await b.evaluate(() => document.activeElement.id), 'code');
+  await b.fill('#code', '1234');
   await click(b, 'connect:join');
+  assert.match(await b.innerText('#connectStatus'), /৮ অক্ষর|8-character/);
+  await b.fill('#code', ' ০১ab-২৩cd ');
+  assert.equal(await b.inputValue('#code'), '01AB23CD');
+  if (!process.env.PEER_CLOUD) {
+    // An unavailable host should leave a visible message and allow another attempt.
+    await b.fill('#code', code === 'FFFFFFFF' ? '00000000' : 'FFFFFFFF');
+    await click(b, 'connect:join');
+    await b.waitForSelector('#connectStatus:not(:empty)');
+    assert.match(await b.innerText('#connectStatus'), /রুম পাওয়া যায়নি|Room not found/);
+    assert.ok(await b.locator('#code').isEnabled());
+  }
+  await b.fill('#code', invite);
+  assert.equal(await b.inputValue('#code'), code);
+  await b.fill('#code', '');
+  await b.locator('#code').pressSequentially(code.toLowerCase());
+  if (process.env.PEER_CLOUD) await click(b, 'connect:join');
+  else await b.press('#code', 'Enter');
   await a.locator('.person').nth(1).waitFor();
   await b.waitForSelector('.person');
   assert.equal(await a.locator('.person').count(), 2);
-  const extra = await player();
-  await click(extra, 'join');
+  const extra = await player(invite);
+  assert.equal(await extra.inputValue('#code'), code);
   await extra.fill('#nick', 'Third');
-  await extra.fill('#code', code.toLowerCase());
   await click(extra, 'connect:join');
-  await extra.waitForSelector('#toast.show');
-  assert.match(await extra.innerText('#toast'), /দুজন|Both seats/);
+  await extra.waitForSelector('#connectStatus:not(:empty)');
+  assert.match(await extra.innerText('#connectStatus'), /দুজন|Both seats/);
   await extra.close();
   await click(a, 'ready');
   await click(b, 'ready');
@@ -121,13 +143,14 @@ try {
   const result = 'dialog.results[open] h2';
   assert.equal(await a.innerText(result), await b.innerText(result));
   assert.deepEqual(errors, []);
-  console.log('Two-player Pages room, invite, capacity, chat, guest resume and both turns passed.');
+  console.log('Manual code, pasted invite, link, capacity, chat, guest resume and both turns passed.');
 } finally {
   for (const p of browser.contexts().flatMap((c) => c.pages()))
     console.log(
       'Last notice:',
       await p
-        .locator('#toast')
+        .locator('dialog[open] #connectStatus, body > #toast')
+        .first()
         .textContent({ timeout: 1000 })
         .catch(() => ''),
     );

@@ -433,6 +433,25 @@ dialog header {
   border-radius: 12px;
   color: #07584b;
   letter-spacing: 1px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.invite button {
+  padding: 6px 9px;
+  gap: 6px;
+}
+.invite strong,
+#code {
+  font-family: ui-monospace, Consolas, monospace;
+  letter-spacing: 1px;
+}
+#connectStatus:not(:empty) {
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  background: #ffe4d9;
+  color: #872b21;
+  border-radius: 8px;
+  font-weight: 700;
 }
 footer {
   margin-top: 18px;

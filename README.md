@@ -9,7 +9,7 @@ The GitHub Pages edition supports two friends on separate devices, solo play aga
 ## Play online with a friend
 
 1. Open [Nogor Daddy](https://oywon.github.io/NogorDaddy/) and choose **অনলাইন রুম তৈরি করুন** (Create online room). Enter a nickname and create the room.
-2. Choose **আমন্ত্রণ** (Invite) and privately send the copied link to your friend. They can also select **রুমে যোগ দিন** (Join a room) and enter the eight-character code.
+2. Tap the room code to copy just the code, or choose **লিংক কপি** (Copy link) to share the invite privately. Your friend can open the link or select **রুমে যোগ দিন** (Join a room), enter their nickname and type the code or paste the full link. Bengali digits are accepted.
 3. Both players choose **প্রস্তুত হোন** (Ready). The host chooses **খেলা শুরু** (Start game).
 
 Keep the host tab open and active throughout the game. The host browser runs the match and controls dice, deadlines and scores. Closing or reloading it ends the room. A guest can reload the same tab and choose Continue while the host is connected. If an older build is cached, close all game tabs and reopen the site.

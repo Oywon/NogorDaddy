@@ -490,7 +490,9 @@ function lobby() {
     (img ? art(img) : '') +
     '</button>';
   const info = online()
-    ? '<div class="invite"><strong>' + room.code + '</strong>' + btn('copy', 'আমন্ত্রণ|Invite', Copy) + '</div>'
+    ? '<div class="invite"><button type="button" data-do="copyCode" title="' +
+      tr('কোড কপি করুন|Copy code') + '"><strong>' + room.code + '</strong>' + icon(Copy, 16) +
+      '</button>' + btn('copy', 'লিংক কপি|Copy link', Copy) + '</div>'
     : '';
   const head = online()
     ? 'অনলাইন রুম|Online room'
@@ -580,19 +582,37 @@ function lobby() {
       : '') +
     '</footer></div></section>';
 }
+function parseRoomCode(value) {
+  let raw = value.trim();
+  if (raw.includes('?')) {
+    try {
+      raw = new URL(raw, location.href).searchParams.get('room') || '';
+    } catch {
+      return '';
+    }
+  }
+  const code = raw.normalize('NFKC')
+    .replace(/[০-৯]/g, (digit) => '০১২৩৪৫৬৭৮৯'.indexOf(digit))
+    .replace(/[\s\u200b-\u200f\u2060-]/g, '')
+    .toUpperCase();
+  return /^[0-9A-F]{8}$/.test(code) ? code : '';
+}
 function joinDialog(create = false) {
   modal(
     create ? 'রুম তৈরি করুন|Create room' : 'রুমে যোগ দিন|Join a room',
     '<div class="form">' +
       field('ডাকনাম|Nickname', input('nick', load('name', ''), 'আপনার নাম|Your name', 'maxlength="20"')) +
       (!create
-        ? field('রুম কোড|Room code', input('code', invite, 'ABCD1234', 'maxlength="8"')) +
+        ? field('রুম কোড|Room code', input('code', parseRoomCode(invite), 'ABCD1234',
+            'autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go"')) +
           (STATIC_SITE ? '' : field('দর্শক|Spectate', '<input type="checkbox" id="watch">'))
         : '') +
       '</div>' +
+      (!create ? '<small>' + tr('৮ অক্ষরের কোড লিখুন অথবা আমন্ত্রণের লিংক পেস্ট করুন।|Enter the 8-character code or paste an invite link.') + '</small>' : '') +
       (STATIC_SITE
         ? '<p><small>' + tr('PeerJS দিয়ে দুই ডিভাইস সরাসরি যুক্ত হবে। শুধু পরিচিত বন্ধুর সঙ্গে খেলুন।|PeerJS connects the two devices directly. Play only with a trusted friend.') + '</small></p>'
         : '') +
+      '<div id="connectStatus" role="status" aria-live="polite"></div>' +
       btn(
         create ? 'connect:create' : 'connect:join',
         create ? 'রুম তৈরি করুন|Create room' : 'যোগ দিন|Join',
@@ -1326,7 +1346,8 @@ function post(payload) {
 }
 const notices = {
   invalid: 'এই চালটি সম্ভব নয়|Invalid action',
-  missing: 'রুম পাওয়া যায়নি|Room or session unavailable',
+  missing: 'রুম পাওয়া যায়নি। কোড মিলিয়ে দেখুন এবং হোস্টকে রুম খোলা রাখতে বলুন।|Room not found. Check the code and make sure the host has the room open.',
+  failed: 'সংযোগ হয়নি। দুজন একই সাইটে আছেন কি না দেখুন এবং আবার চেষ্টা করুন।|Could not connect. Check that both players are on the same site and try again.',
   slow: 'একটু অপেক্ষা করুন|Slow down',
   stale: 'চাল পরিবর্তিত হয়েছে|Turn has changed',
   reported: 'রিপোর্ট জমা হয়েছে|Report saved',
@@ -1337,15 +1358,23 @@ const notices = {
     : 'আসন খালি নেই। দর্শক হিসেবে যোগ দিন।|No seat available. Try spectating.',
   name: 'নাম লিখুন|Enter a name',
 };
+function connectionNotice(message) {
+  const status = popup.open && $('#connectStatus');
+  if (!status) return toast(message);
+  status.textContent = tr(message);
+  status.scrollIntoView({ block: 'nearest' });
+}
 async function connect(payload) {
   clearTimeout(retry);
   if (ws) {
     ws.onclose = null;
     ws.close();
   }
-  const button = popup.querySelector('[data-do^="connect:"]');
+  const button = popup.open && popup.querySelector('[data-do^="connect:"]');
   const pending = (busy) => {
     if (!button) return;
+    if (busy) $('#connectStatus').textContent = '';
+    popup.querySelectorAll('input').forEach((input) => (input.disabled = busy));
     button.disabled = busy;
     button.querySelector('span').textContent = busy ? tr('সংযোগ হচ্ছে…|Connecting…') : button.title;
   };
@@ -1359,7 +1388,7 @@ async function connect(payload) {
     }
   } catch {
     pending(false);
-    return toast('সংযোগ ব্যর্থ|Connection failed');
+    return connectionNotice(notices.failed);
   }
   const socket = ws;
   socket.onopen = () => post(payload);
@@ -1367,7 +1396,7 @@ async function connect(payload) {
     if (ws !== socket) return;
     const x = e.message ?? JSON.parse(e.data);
     if (x.error || x.notice) {
-      toast(notices[x.error || x.notice]);
+      connectionNotice(notices[x.error || x.notice] || notices.failed);
       if (x.error === 'missing' && payload.type === 'resume') {
         exit();
         return;
@@ -1449,7 +1478,7 @@ async function connect(payload) {
     leaveVoice();
     if (e.code === 4004) {
       if (session || payload.type === 'resume') exit();
-      toast(notices.missing);
+      connectionNotice(notices.missing);
       return;
     }
     if (e.code === 4001) {
@@ -1459,7 +1488,7 @@ async function connect(payload) {
     if (session) {
       toast('আবার সংযোগ হচ্ছে…|Reconnecting…');
       retry = setTimeout(() => connect({ type: 'resume', ...session }), 1400);
-    } else if (e.code !== 1000) toast('সংযোগ ব্যর্থ|Connection failed');
+    } else if (e.code !== 1000) connectionNotice(notices.failed);
   };
 }
 function exit() {
@@ -1610,6 +1639,13 @@ function preferencesChanged() {
 }
 document.addEventListener('input', (e) => {
   const { id, value, checked } = e.target;
+  if (id === 'code' || id === 'nick') {
+    $('#connectStatus').textContent = '';
+    if (id === 'code' && !e.isComposing) {
+      const code = parseRoomCode(value);
+      if (code && code !== value) e.target.value = code;
+    }
+  }
   if (id === 'message') {
     chatDraft = value;
     if (online()) post({ type: 'typing' });
@@ -1629,6 +1665,12 @@ document.addEventListener('change', (e) => {
   if (id === 'nickname' && online() && value.trim() !== me().name) changePlayer({ name: value.trim() });
 });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing && ['nick', 'code'].includes(e.target.id)) {
+    e.preventDefault();
+    if (e.target.id === 'nick' && $('#code') && !$('#code').value) $('#code').focus();
+    else popup.querySelector('[data-do^="connect:"]').click();
+    return;
+  }
   if (e.key === 'Enter' && e.target.id === 'message') say(chatDraft);
   if (e.key === 'Enter' && e.target.getAttribute('role') === 'button') e.target.click();
 });
@@ -1705,11 +1747,11 @@ document.addEventListener('click', async (e) => {
         break;
       case 'connect': {
         const name = $('#nick').value.trim();
-        const code = $('#code')?.value.trim().toUpperCase();
-        if (!name) return toast(notices.name);
-        if (key === 'join' && !/^[A-F0-9]{8}$/.test(code))
-          return toast('৮ অক্ষরের রুম কোড দিন|Enter the 8-character room code');
-        if (!navigator.onLine) return toast('ইন্টারনেট সংযোগ নেই|Offline');
+        const code = key === 'join' ? parseRoomCode($('#code').value) : undefined;
+        if (!name) return connectionNotice(notices.name);
+        if (key === 'join' && !code)
+          return connectionNotice('সঠিক ৮ অক্ষরের কোড বা আমন্ত্রণের লিংক দিন।|Enter a valid 8-character code or invite link.');
+        if (!navigator.onLine) return connectionNotice('ইন্টারনেট সংযোগ নেই|Offline');
         save('name', name);
         connect({
           type: key,
@@ -1772,13 +1814,15 @@ document.addEventListener('click', async (e) => {
       case 'kick':
         post({ type: 'kick', uid: key });
         break;
+      case 'copyCode':
       case 'copy': {
-        const link = location.origin + location.pathname + '?room=' + room.code;
+        const codeOnly = op === 'copyCode';
+        const link = codeOnly ? room.code : location.origin + location.pathname + '?room=' + room.code;
         try {
           await navigator.clipboard.writeText(link);
-          toast('লিংক কপি হয়েছে|Invite link copied');
+          toast(codeOnly ? 'কোড কপি হয়েছে|Room code copied' : 'লিংক কপি হয়েছে|Invite link copied');
         } catch {
-          modal('আমন্ত্রণ|Invite', input('link', link));
+          modal(codeOnly ? 'রুম কোড|Room code' : 'আমন্ত্রণ|Invite', input('link', link));
           $('#link').select();
         }
         break;
