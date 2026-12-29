@@ -209,6 +209,8 @@ let screen = 'home',
   uid = null,
   ws = null,
   session = null,
+  stopSharing = null,
+  shareStatus = '',
   chat = [],
   muted = new Set(),
   retry,
@@ -224,6 +226,8 @@ let screen = 'home',
   chatDraft = '',
   invite = new URLSearchParams(location.search).get('room') || '';
 const online = () => !!room;
+const peerMatch = () => online() && session?.viaPeer && room.capacity !== 6;
+const publicGame = 'https://oywon.github.io/NogorDaddy/';
 const me = () => room?.people.find((p) => p.uid === uid);
 const host = () => room?.host === uid;
 const observer = () => me()?.watch;
@@ -467,6 +471,19 @@ function readConfig() {
   }
   return settings(cfg);
 }
+const sharingMessages = {
+  pending: 'লাইভ সাইটে রুম যুক্ত হচ্ছে…|Connecting room to the live site…',
+  ready: 'লাইভ সাইট থেকে এই কোডে যোগ দেওয়া যাবে। এই ট্যাব খোলা রাখুন।|Friends can join from the live site with this code. Keep this tab open.',
+  offline: 'লাইভ সাইটে সংযোগ নেই। এখন শুধু এই সার্ভার থেকে যোগ দেওয়া যাবে।|Live site unavailable. Only players on this server can join right now.',
+};
+function setShareStatus(status) {
+  shareStatus = status;
+  const label = $('#shareStatus');
+  if (label) {
+    label.dataset.status = status;
+    label.textContent = tr(sharingMessages[status]);
+  }
+}
 function lobby() {
   const p = online() ? me() : players[editing],
     list = online() ? room.people.filter((a) => !a.watch) : players;
@@ -492,7 +509,9 @@ function lobby() {
   const info = online()
     ? '<div class="invite"><button type="button" data-do="copyCode" title="' +
       tr('কোড কপি করুন|Copy code') + '"><strong>' + room.code + '</strong>' + icon(Copy, 16) +
-      '</button>' + btn('copy', 'লিংক কপি|Copy link', Copy) + '</div>'
+      '</button>' + btn('copy', 'লিংক কপি|Copy link', Copy) + '</div>' +
+      (shareStatus ? '<small id="shareStatus" role="status" data-status="' + shareStatus + '">' +
+        tr(sharingMessages[shareStatus]) + '</small>' : '')
     : '';
   const head = online()
     ? 'অনলাইন রুম|Online room'
@@ -541,7 +560,7 @@ function lobby() {
     ' · ' +
     num(list.length) +
     '/' +
-    num(STATIC_SITE && online() ? 2 : 6) +
+    num(peerMatch() ? 2 : 6) +
     '</h3>' +
     list.map(person).join('') +
     (!online()
@@ -555,7 +574,7 @@ function lobby() {
         ) +
         circle('remove', Minus, 'কমান|Remove', list.length <= 2) +
         '</div>'
-      : STATIC_SITE
+      : peerMatch()
         ? '<small>' + tr(host()
             ? 'বন্ধুকে আমন্ত্রণের লিংক পাঠান। খেলা শেষ হওয়া পর্যন্ত এই ট্যাব খোলা রাখুন।|Send your friend the invite link. Keep this tab open until the game ends.'
             : 'দুজন প্রস্তুত হলে হোস্ট খেলা শুরু করবেন।|Once both players are ready, the host can start.') + '</small>'
@@ -609,9 +628,8 @@ function joinDialog(create = false) {
         : '') +
       '</div>' +
       (!create ? '<small>' + tr('৮ অক্ষরের কোড লিখুন অথবা আমন্ত্রণের লিংক পেস্ট করুন।|Enter the 8-character code or paste an invite link.') + '</small>' : '') +
-      (STATIC_SITE
-        ? '<p><small>' + tr('PeerJS দিয়ে দুই ডিভাইস সরাসরি যুক্ত হবে। শুধু পরিচিত বন্ধুর সঙ্গে খেলুন।|PeerJS connects the two devices directly. Play only with a trusted friend.') + '</small></p>'
-        : '') +
+      (STATIC_SITE ? '' : field('লাইভ সাইটের সঙ্গেও খেলুন|Play across sites', '<input id="crossPlay" type="checkbox" checked>')) +
+      '<p><small>' + tr('ভিন্ন সাইটে খেলতে PeerJS দুই ডিভাইসকে সরাসরি যুক্ত করে। শুধু পরিচিত বন্ধুর সঙ্গে খেলুন।|Cross-site play connects devices directly using PeerJS. Play only with a trusted friend.') + '</small></p>' +
       '<div id="connectStatus" role="status" aria-live="polite"></div>' +
       btn(
         create ? 'connect:create' : 'connect:join',
@@ -1346,16 +1364,14 @@ function post(payload) {
 }
 const notices = {
   invalid: 'এই চালটি সম্ভব নয়|Invalid action',
-  missing: 'রুম পাওয়া যায়নি। কোড মিলিয়ে দেখুন এবং হোস্টকে রুম খোলা রাখতে বলুন।|Room not found. Check the code and make sure the host has the room open.',
-  failed: 'সংযোগ হয়নি। দুজন একই সাইটে আছেন কি না দেখুন এবং আবার চেষ্টা করুন।|Could not connect. Check that both players are on the same site and try again.',
+  missing: 'রুম পাওয়া যায়নি। কোড মিলিয়ে দেখুন। হোস্ট লোকাল সার্ভারে থাকলে লাইভ সাইটের সংযোগ চালু রাখতে হবে।|Room not found. Check the code. A local host must enable Play across sites.',
+  failed: 'সংযোগ হয়নি। হোস্টের রুম খোলা আছে কি না দেখে আবার চেষ্টা করুন।|Could not connect. Check that the host still has the room open and retry.',
   slow: 'একটু অপেক্ষা করুন|Slow down',
   stale: 'চাল পরিবর্তিত হয়েছে|Turn has changed',
   reported: 'রিপোর্ট জমা হয়েছে|Report saved',
   ready: 'সবাই প্রস্তুত নয়|Waiting for players',
   taken: 'অন্য গুটি বা রং নিন|Token or colour taken',
-  full: STATIC_SITE
-    ? 'রুমে দুজন খেলোয়াড় আছেন।|Both seats are taken.'
-    : 'আসন খালি নেই। দর্শক হিসেবে যোগ দিন।|No seat available. Try spectating.',
+  full: 'রুমে আসন খালি নেই অথবা খেলা শুরু হয়ে গেছে।|Room full or game already started.',
   name: 'নাম লিখুন|Enter a name',
 };
 function connectionNotice(message) {
@@ -1379,12 +1395,14 @@ async function connect(payload) {
     button.querySelector('span').textContent = busy ? tr('সংযোগ হচ্ছে…|Connecting…') : button.title;
   };
   pending(true);
+  const viaPeer = STATIC_SITE || !!payload.viaPeer;
+  const socketUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/room';
   try {
-    if (STATIC_SITE) {
+    if (viaPeer) {
       const { peerRoom } = await import('./peer-room.js');
       ws = peerRoom(payload);
     } else {
-      ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/room');
+      ws = new WebSocket(socketUrl);
     }
   } catch {
     pending(false);
@@ -1396,6 +1414,10 @@ async function connect(payload) {
     if (ws !== socket) return;
     const x = e.message ?? JSON.parse(e.data);
     if (x.error || x.notice) {
+      // A local miss is not definitive. Try the public room once, for new
+      // player joins only. Never send a server resume secret to another host.
+      if (x.error === 'missing' && !viaPeer && payload.type === 'join' && payload.crossPlay && !payload.watch)
+        return connect({ ...payload, viaPeer: true });
       connectionNotice(notices[x.error || x.notice] || notices.failed);
       if (x.error === 'missing' && payload.type === 'resume') {
         exit();
@@ -1407,11 +1429,18 @@ async function connect(payload) {
     if (x.welcome) {
       const { code, uid: id, secret, chat: messages } = x.welcome;
       uid = id;
-      session = { code, secret };
+      const share = !viaPeer && (payload.type === 'create' ? payload.crossPlay : payload.share);
+      session = { code, secret, viaPeer, share };
       chat = messages;
-      if (STATIC_SITE && payload.type === 'create') sessionStorage.removeItem('nd-session');
+      if (viaPeer && payload.type === 'create') sessionStorage.removeItem('nd-session');
       else sessionStorage.setItem('nd-session', JSON.stringify(session));
-      if (STATIC_SITE && invite) {
+      if (share && !stopSharing) {
+        setShareStatus('pending');
+        import('./peer-room.js').then(({ shareServerRoom }) => {
+          if (ws === socket) stopSharing = shareServerRoom(code, socketUrl, setShareStatus);
+        }).catch(() => setShareStatus('offline'));
+      }
+      if (invite) {
         invite = '';
         history.replaceState(null, '', location.pathname);
       }
@@ -1476,9 +1505,10 @@ async function connect(payload) {
     if (socket !== ws) return;
     pending(false);
     leaveVoice();
-    if (e.code === 4004) {
+    if (e.code === 4002 || e.code === 4004) {
       if (session || payload.type === 'resume') exit();
-      connectionNotice(notices.missing);
+      connectionNotice(e.code === 4004 ? notices.missing :
+        'দুজনই পেজ রিফ্রেশ করে নতুন রুম তৈরি করুন।|Both players should refresh the page and start a new room.');
       return;
     }
     if (e.code === 4001) {
@@ -1496,6 +1526,9 @@ function exit() {
   clearTimeout(botTimer);
   clearTimeout(animTimer);
   leaveVoice();
+  stopSharing?.();
+  stopSharing = null;
+  shareStatus = '';
   if (ws) {
     ws.onclose = null;
     if (ws.readyState === 1 && session) post({ type: 'leave' });
@@ -1758,6 +1791,7 @@ document.addEventListener('click', async (e) => {
           name,
           code,
           watch: $('#watch')?.checked,
+          crossPlay: $('#crossPlay')?.checked,
         });
         break;
       }
@@ -1817,7 +1851,10 @@ document.addEventListener('click', async (e) => {
       case 'copyCode':
       case 'copy': {
         const codeOnly = op === 'copyCode';
-        const link = codeOnly ? room.code : location.origin + location.pathname + '?room=' + room.code;
+        if (shareStatus === 'pending') return toast(sharingMessages.pending);
+        const usePublicLink = !STATIC_SITE && (shareStatus === 'ready' || session.viaPeer);
+        const base = usePublicLink ? publicGame : location.origin + location.pathname;
+        const link = codeOnly ? room.code : base + '?room=' + room.code;
         try {
           await navigator.clipboard.writeText(link);
           toast(codeOnly ? 'কোড কপি হয়েছে|Room code copied' : 'লিংক কপি হয়েছে|Invite link copied');
@@ -1961,7 +1998,7 @@ document.addEventListener('click', async (e) => {
         modal(
           m.name,
           btn('silence:' + m.from, 'মিউট|Mute', VolumeX) +
-            (STATIC_SITE ? '' : btn('flag:' + key, 'রিপোর্ট|Report', Flag)),
+            (peerMatch() ? '' : btn('flag:' + key, 'রিপোর্ট|Report', Flag)),
         );
         break;
       }

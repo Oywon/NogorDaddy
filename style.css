@@ -445,6 +445,17 @@ dialog header {
   font-family: ui-monospace, Consolas, monospace;
   letter-spacing: 1px;
 }
+#shareStatus {
+  display: block;
+  margin-top: 8px;
+  line-height: 1.4;
+}
+#shareStatus[data-status='ready'] {
+  color: var(--green);
+}
+#shareStatus[data-status='offline'] {
+  color: #872b21;
+}
 #connectStatus:not(:empty) {
   padding: 8px 12px;
   margin-bottom: 8px;

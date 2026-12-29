@@ -62,6 +62,8 @@ try {
     c = await page(),
     watch = await page();
   await click(a, 'create');
+  // This suite exercises private WebSocket rooms without public signalling.
+  await a.uncheck('#crossPlay');
   await a.fill('#nick', 'A');
   await click(a, 'connect:create');
   await a.waitForSelector('.person');

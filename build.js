@@ -21,7 +21,7 @@ await cp('assets', output + 'assets', { recursive: true });
 await copyFile('index.html', output + 'index.html');
 for (const pkg of ['@fontsource/baloo-da-2', '@fontsource/lilita-one', '@fontsource/hind-siliguri', 'lucide'])
   await copyFile('node_modules/' + pkg + '/LICENSE', output + pkg.split('/').at(-1) + '-license.txt');
-if (staticSite) {
+{
   const packages = [
     'peerjs',
     'peerjs-js-binarypack',

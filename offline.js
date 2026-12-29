@@ -3,7 +3,10 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(FILES.map((path) => new Request(path, { cache: 'reload' })))),
+      .then((cache) => cache.addAll(FILES.map((path) => new Request(path, { cache: 'reload' }))))
+      // Refreshing one tab should pick up the new room protocol even if a
+      // second tab is open. Never force a reload of an active game.
+      .then(() => self.skipWaiting()),
   );
 });
 self.addEventListener('activate', (event) => {

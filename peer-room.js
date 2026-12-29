@@ -1,6 +1,8 @@
 import { Peer } from 'peerjs';
 import { createRooms, roomCode } from './rooms.js';
 
+const addressFor = (code) => 'nogordaddy-v1-' + code;
+
 // A remote host controls its snapshots. Only escaped names, chat text and
 // WebRTC signalling may contain free text. Other strings are protocol IDs.
 function readSnapshot(data, code) {
@@ -16,17 +18,105 @@ function readSnapshot(data, code) {
   if (message.welcome && message.welcome.code !== code) throw Error('Wrong room');
   if (message.state) {
     const { people, game } = message.state;
-    if (message.state.code !== code || !Array.isArray(people) || people.length > 2)
+    const seats = message.state.capacity === 6 ? 6 : 2;
+    if (
+      message.state.code !== code ||
+      !Array.isArray(people) ||
+      people.length > (seats === 6 ? 18 : 2) ||
+      people.filter((person) => !person.watch).length > seats
+    )
       throw Error('Invalid room');
     if (
       game &&
-      (game.players.length !== 2 ||
+      (!Array.isArray(game.players) ||
+        game.players.length < 2 ||
+        game.players.length > seats ||
         game.dice.length !== 2 ||
         !game.dice.every((n) => Number.isInteger(n) && n >= 1 && n <= 6))
     )
       throw Error('Invalid game');
   }
   return message;
+}
+
+// Each remote player gets an independent, same-origin WebSocket. Never reuse
+// the host's socket or let a guest choose a server, create a room or switch rooms.
+function connectServerGuest(channel, code, socketUrl) {
+  if (channel.serialization !== 'raw') return channel.close();
+  let socket,
+    admitted = false;
+  const timer = setTimeout(() => channel.close(), 20000);
+  channel.on('close', () => {
+    clearTimeout(timer);
+    socket?.close();
+  });
+  channel.on('error', () => channel.close());
+  channel.on('data', (data) => {
+    if (typeof data !== 'string' || data.length > 16384) return channel.close();
+    if (socket) {
+      if (!admitted || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 65536)
+        return channel.close();
+      socket.send(data);
+      return;
+    }
+    let request;
+    try {
+      request = JSON.parse(data);
+    } catch {
+      return channel.close();
+    }
+    if (request?.code !== code || !['join', 'resume'].includes(request.type) || request.watch)
+      return channel.close();
+    socket = new WebSocket(socketUrl);
+    socket.onopen = () => socket.send(data);
+    socket.onmessage = (event) => {
+      if (!channel.open) return;
+      if (channel.dataChannel.bufferedAmount > 1024 * 1024) return channel.close();
+      const response = JSON.parse(event.data);
+      if (response.welcome?.code === code) {
+        admitted = true;
+        clearTimeout(timer);
+      }
+      // Also works with an already-running Node server from an earlier build.
+      if (response.state) response.state.capacity = 6;
+      channel.send(JSON.stringify(response));
+    };
+    socket.onclose = (event) => {
+      if (event.code === 4001 && channel.open) channel.send('kicked');
+      channel.close();
+    };
+  });
+}
+
+// Publish only this room while its creator keeps the tab open. Native Node
+// clients can still play if the signalling service becomes unavailable.
+export function shareServerRoom(code, socketUrl, status) {
+  const peer = new Peer(addressFor(code), { secure: true });
+  let retry,
+    stopped = false;
+  const timer = setTimeout(() => status('offline'), 15000);
+  peer.on('open', () => {
+    clearTimeout(timer);
+    status('ready');
+  });
+  peer.on('call', (call) => call.close());
+  peer.on('connection', (channel) => connectServerGuest(channel, code, socketUrl));
+  peer.on('error', () => {
+    if (!stopped && !peer.open) status('offline');
+  });
+  peer.on('disconnected', () => {
+    if (stopped) return;
+    status('offline');
+    retry = setTimeout(() => {
+      if (!peer.destroyed && peer.disconnected) peer.reconnect();
+    }, 3000);
+  });
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    clearTimeout(retry);
+    peer.destroy();
+  };
 }
 
 // A guest can submit the same requests as a WebSocket client. Only the host
@@ -54,8 +144,10 @@ function acceptGuest(rooms, channel) {
 export function peerRoom(payload) {
   const hosting = payload.type === 'create';
   const code = hosting ? roomCode() : payload.code;
-  const address = 'nogordaddy-v1-' + code;
-  const peer = new Peer(hosting ? address : crypto.randomUUID(), { secure: true });
+  const address = addressFor(code);
+  const peer = new Peer(hosting ? address : (crypto.randomUUID?.() ?? roomCode() + roomCode()), {
+    secure: true,
+  });
   let tick, retry;
   const timeout = setTimeout(() => close(1006), 20000);
   const socket = { readyState: 0, close };
@@ -79,11 +171,13 @@ export function peerRoom(payload) {
     if (socket.readyState !== 1) return;
     clearTimeout(timeout);
     if (hosting) return socket.onmessage({ data });
+    let message;
     try {
-      socket.onmessage({ message: readSnapshot(data, code) });
+      message = readSnapshot(data, code);
     } catch {
-      close(4004);
+      return close(4002);
     }
+    socket.onmessage({ message });
   }
 
   peer.on('error', (error) => {

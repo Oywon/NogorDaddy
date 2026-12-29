@@ -16,6 +16,12 @@ Keep the host tab open and active throughout the game. The host browser runs the
 
 Pages uses [PeerJS](https://peerjs.com/client/getting-started) for signalling and WebRTC for game data. Connect only with a trusted friend. A direct connection can expose network addresses to the other player. Some networks block WebRTC. If joining fails, check that the host is still in the room and retry on another network. Use the Node edition for up to six players, spectators, reports, server-managed rolls and host migration.
 
+### Playing between the Node server and GitHub Pages
+
+Leave **লাইভ সাইটের সঙ্গেও খেলুন** (Play across sites) checked on the Node edition. When creating a room, wait for the green confirmation before sharing the code. The copied link opens GitHub Pages, even when the host uses localhost. The creator's browser relays each remote player's messages to a separate connection on the same Node server. Keep that tab open. Server rules and the six-seat limit still apply. Spectators connect through the Node site.
+
+When joining from Node, the game checks that server first. If the code is missing, it looks for a PeerJS room. A Pages-hosted game still has two seats. Uncheck Play across sites to use only the private server. After updating from an older build, refresh both devices and create a new room.
+
 ## Play locally
 
 From the repository root run `npm run dev`. It builds the game, starts the local server and opens your default browser. If the game is already running it opens the existing server and keeps active rooms intact. The terminal prints the game URL. Set `BROWSER=none` to skip automatic opening. Use `npm start` to serve the existing build without rebuilding.
@@ -69,6 +75,8 @@ Run `npm test` for engine checks. With the current build running on 4173 and Chr
 ## Publishing the GitHub Pages edition
 
 After building, run `npm run test:pages` to play through two separate Chrome contexts with local signalling. Set `PEER_CLOUD=1` to use PeerJS Cloud for signalling. Set `PAGES_URL` to the published URL with a trailing slash to test the live site.
+
+Build both editions and run the same test with `NODE_SIDE=host` and then `NODE_SIDE=guest` to check joining in both directions. Each test starts a private loopback server unless `NODE_URL` specifies an existing one.
 
 GitHub Pages serves the root of the `gh-pages` branch. To update it from a fresh clone with dependencies installed, run the following commands. Review the staged changes before committing. This build keeps `dist/` available for the Node server.
 

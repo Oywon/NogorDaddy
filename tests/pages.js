@@ -8,6 +8,16 @@ app.use('/NogorDaddy', express.static('dist-pages'));
 const server = app.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const url = process.env.PAGES_URL || 'http://127.0.0.1:' + server.address().port + '/NogorDaddy/';
+const nodeSide = process.env.NODE_SIDE;
+let nodeServer,
+  nodeUrl = process.env.NODE_URL;
+if (nodeSide && !nodeUrl) {
+  process.env.PORT = '0';
+  process.env.HOST = '127.0.0.1';
+  nodeServer = (await import('../server.js')).default;
+  if (!nodeServer.listening) await once(nodeServer, 'listening');
+  nodeUrl = 'http://127.0.0.1:' + nodeServer.address().port + '/';
+}
 const browser = await chromium.launch({
   channel: 'chrome',
   headless: true,
@@ -54,12 +64,13 @@ async function player(link = url, mobile = false) {
 }
 
 try {
-  const a = await player();
+  const a = await player(nodeSide === 'host' ? nodeUrl : url);
   await click(a, 'create');
   await a.fill('#nick', 'Host');
   await click(a, 'connect:create');
   const code = await a.locator('.invite strong').innerText();
   assert.match(code, /^[0-9A-F]{8}$/);
+  if (nodeSide === 'host') await a.waitForSelector('#shareStatus[data-status="ready"]');
   await click(a, 'config');
   await a.fill('#rounds', '1');
   await click(a, 'apply');
@@ -69,9 +80,10 @@ try {
   await click(a, 'close');
   await click(a, 'copy');
   const invite = await a.inputValue('#link');
-  assert.equal(invite, url + '?room=' + code);
+  const inviteBase = nodeSide === 'host' ? 'https://oywon.github.io/NogorDaddy/' : url;
+  assert.equal(invite, inviteBase + '?room=' + code);
   await click(a, 'close');
-  const b = await player(url, true);
+  const b = await player(nodeSide === 'guest' ? nodeUrl : url, true);
   await click(b, 'join');
   await b.fill('#nick', 'Guest');
   await b.press('#nick', 'Enter');
@@ -98,12 +110,20 @@ try {
   await a.locator('.person').nth(1).waitFor();
   await b.waitForSelector('.person');
   assert.equal(await a.locator('.person').count(), 2);
-  const extra = await player(invite);
+  const extra = await player(url + '?room=' + code);
   assert.equal(await extra.inputValue('#code'), code);
   await extra.fill('#nick', 'Third');
   await click(extra, 'connect:join');
-  await extra.waitForSelector('#connectStatus:not(:empty)');
-  assert.match(await extra.innerText('#connectStatus'), /দুজন|Both seats/);
+  if (nodeSide === 'host') {
+    await b.locator('.person').nth(2).waitFor();
+    await extra.locator('.person').nth(2).waitFor();
+    await click(extra, 'leave');
+    await click(extra, 'exit');
+    await a.locator('.person').nth(2).waitFor({ state: 'detached' });
+  } else {
+    await extra.waitForSelector('#connectStatus:not(:empty)');
+    assert.match(await extra.innerText('#connectStatus'), /আসন খালি নেই|Room full/);
+  }
   await extra.close();
   await click(a, 'ready');
   await click(b, 'ready');
@@ -143,7 +163,10 @@ try {
   const result = 'dialog.results[open] h2';
   assert.equal(await a.innerText(result), await b.innerText(result));
   assert.deepEqual(errors, []);
-  console.log('Manual code, pasted invite, link, capacity, chat, guest resume and both turns passed.');
+  console.log(
+    nodeSide ? 'Node ' + nodeSide + ' and Pages' : 'Pages only',
+    '— manual code, pasted invite, link, capacity, chat, guest resume and both turns passed.',
+  );
 } finally {
   for (const p of browser.contexts().flatMap((c) => c.pages()))
     console.log(
@@ -156,5 +179,6 @@ try {
     );
   console.log('Page errors:', errors);
   await browser.close();
+  nodeServer?.close();
   server.close();
 }
