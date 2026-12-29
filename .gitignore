@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-pages/
+.env
+.env.*
+.private/
+test-output/
+reports.ndjson
