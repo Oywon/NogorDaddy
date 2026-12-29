@@ -4,7 +4,17 @@
 
 [Play Nogor Daddy!](https://oywon.github.io/NogorDaddy/) · [Implementation and QA](PROGRESS.md) · [Art, audio and sources](ASSETS.md)
 
-The GitHub Pages edition supports solo play against bots and local multiplayer on one device. To host online rooms, run the included Node server.
+The GitHub Pages edition supports two friends on separate devices, solo play against bots and local multiplayer on one device.
+
+## Play online with a friend
+
+1. Open [Nogor Daddy](https://oywon.github.io/NogorDaddy/) and choose **অনলাইন রুম তৈরি করুন** (Create online room). Enter a nickname and create the room.
+2. Choose **আমন্ত্রণ** (Invite) and privately send the copied link to your friend. They can also select **রুমে যোগ দিন** (Join a room) and enter the eight-character code.
+3. Both players choose **প্রস্তুত হোন** (Ready). The host chooses **খেলা শুরু** (Start game).
+
+Keep the host tab open and active throughout the game. The host browser runs the match and controls dice, deadlines and scores. Closing or reloading it ends the room. A guest can reload the same tab and choose Continue while the host is connected. If an older build is cached, close all game tabs and reopen the site.
+
+Pages uses [PeerJS](https://peerjs.com/client/getting-started) for signalling and WebRTC for game data. Connect only with a trusted friend. A direct connection can expose network addresses to the other player. Some networks block WebRTC. If joining fails, check that the host is still in the room and retry on another network. Use the Node edition for up to six players, spectators, reports, server-managed rolls and host migration.
 
 ## Play locally
 
@@ -41,7 +51,8 @@ Declining a purchase opens a clockwise auction for the other players. Each bid i
 | --- | --- |
 | `data.js` | Bilingual board, factual links, economic values, menus, food, colours, tokens and decks |
 | `engine.js` | Deterministic transitions given a random source, accounting, trade and auction checks, scoring, bots and timeouts |
-| `server.js` | Node HTTP server, WebSocket rooms, secret resume handles, random rolls, deadlines, presence, chat and signalling |
+| `rooms.js` | Shared room rules, secret resume handles, random rolls, deadlines, presence, chat and signalling |
+| `server.js`, `peer-room.js` | Node HTTP and WebSocket service and the two-player WebRTC transport for Pages |
 | `index.html`, `client.js`, `style.css` | Menus, lobby, square board, dialogs, settings, game transitions, local saves and results |
 | `audio.js` | Music, synthesized interaction sounds, ambience and WebRTC |
 | `offline.js`, `build.js` | Revisioned offline cache, esbuild bundle, assets and notices |
@@ -56,6 +67,8 @@ Declining a purchase opens a clockwise auction for the other players. Each bid i
 Run `npm test` for engine checks. With the current build running on 4173 and Chrome installed, use `npm run test:browser` and `npm run test:screens`. Browser tests use disposable browser profiles, simulated microphones and the local server. The invite test copies a temporary room link to the clipboard. The scripted local purchase flow sets the offline random source in its test browser only. The server always generates its own rolls. Local screenshots are written under `test-output/`.
 
 ## Publishing the GitHub Pages edition
+
+After building, run `npm run test:pages` to play through two separate Chrome contexts with local signalling. Set `PEER_CLOUD=1` to use PeerJS Cloud for signalling. Set `PAGES_URL` to the published URL with a trailing slash to test the live site.
 
 GitHub Pages serves the root of the `gh-pages` branch. To update it from a fresh clone with dependencies installed, run the following commands. Review the staged changes before committing. This build keeps `dist/` available for the Node server.
 
@@ -74,6 +87,6 @@ Skip the first command when the worktree already exists.
 
 The supplied preview binds only to 127.0.0.1. For a private network test, stop the preview first and bind to the computer’s private LAN address by setting the PowerShell variable `$env:HOST` to that address before running `npm start`. Open that address on the host before copying the invite. Both devices must be able to reach that host and port. Use HTTPS for microphone and offline cache access on other devices.
 
-For a future approved deployment, build from the locked dependencies on Node 24. Run `npm ci`, `npm run build` and optionally `npm prune --omit=dev`. Keep `dist/`, the package files, Node production dependencies, `server.js`, `engine.js` and `data.js`. Run one `node server.js` process with a persistent working directory for reports. Set `HOST` and `PORT` for the private upstream. Route the root path and WebSocket upgrades on `/room` through the same TLS reverse proxy. Preserve the public Host and Origin. Use a WebSocket idle timeout longer than the 20-second heartbeat. Keep generation sources and report files outside the web root.
+For a Node deployment, build from the locked dependencies on Node 24. Run `npm ci`, `npm run build` and optionally `npm prune --omit=dev`. Keep `dist/`, the package files, Node production dependencies, `server.js`, `rooms.js`, `engine.js` and `data.js`. Run one `node server.js` process with a persistent working directory for reports. Set `HOST` and `PORT` for the private upstream. Route the root path and WebSocket upgrades on `/room` through the same TLS reverse proxy. Preserve the public Host and Origin. Use a WebSocket idle timeout longer than the 20-second heartbeat. Keep generation sources and report files outside the web root.
 
 Before opening to public traffic, add room persistence and recovery, cross-process coordination if scaling, abuse controls beyond per-connection limits, a report handling and retention policy, TURN credentials for broader voice coverage, and real-device load and network testing. Review the names, factual material, cultural representations and generated artwork for the intended release. No hosting service or third-party key is required for local play.

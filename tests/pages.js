@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import express from 'express';
+import { chromium } from 'playwright';
+
+const app = express();
+app.use('/NogorDaddy', express.static('dist-pages'));
+const server = app.listen(0, '127.0.0.1');
+await once(server, 'listening');
+const url = process.env.PAGES_URL || 'http://127.0.0.1:' + server.address().port + '/NogorDaddy/';
+const browser = await chromium.launch({
+  channel: 'chrome',
+  headless: true,
+  args: ['--use-fake-device-for-media-stream'],
+});
+const peers = new Map(),
+  errors = [];
+const click = (p, key) =>
+  p
+    .locator('[data-do="' + key + '"]:visible')
+    .first()
+    .click();
+async function player(link = url, mobile = false) {
+  const p = await browser.newPage({
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1366, height: 768 },
+    reducedMotion: 'reduce',
+    // Local signalling uses host ICE candidates, which Chrome otherwise masks.
+    permissions: process.env.PEER_CLOUD ? [] : ['microphone'],
+    serviceWorkers: 'block',
+  });
+  p.on('pageerror', (error) => errors.push(error.message));
+  p.on('console', (m) => {
+    if (m.type() === 'error') console.error(m.text());
+  });
+  p.setDefaultTimeout(process.env.PEER_CLOUD ? 26000 : 10000);
+  if (!process.env.PEER_CLOUD) {
+    // Forward signalling locally. Chrome still establishes real WebRTC data channels.
+    await p.routeWebSocket('wss://0.peerjs.com/**', (socket) => {
+      const src = new URL(socket.url()).searchParams.get('id');
+      peers.set(src, socket);
+      socket.onClose(() => peers.delete(src));
+      socket.onMessage((raw) => {
+        const msg = JSON.parse(raw);
+        if (msg.type === 'HEARTBEAT') return;
+        const dest = peers.get(msg.dst);
+        if (dest) dest.send(JSON.stringify({ ...msg, src }));
+        else socket.send(JSON.stringify({ type: 'EXPIRE', src: msg.dst }));
+      });
+      socket.send(JSON.stringify({ type: 'OPEN' }));
+    });
+  }
+  await p.goto(link);
+  return p;
+}
+
+try {
+  const a = await player();
+  await click(a, 'create');
+  await a.fill('#nick', 'Host');
+  await click(a, 'connect:create');
+  const code = await a.locator('.invite strong').innerText();
+  assert.match(code, /^[0-9A-F]{8}$/);
+  await click(a, 'config');
+  await a.fill('#rounds', '1');
+  await click(a, 'apply');
+  await a.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await click(a, 'copy');
+  const invite = await a.inputValue('#link');
+  assert.equal(invite, url + '?room=' + code);
+  await click(a, 'close');
+  const b = await player(invite, true);
+  assert.equal(await b.inputValue('#code'), code);
+  await b.fill('#nick', 'Guest');
+  await click(b, 'connect:join');
+  await a.locator('.person').nth(1).waitFor();
+  await b.waitForSelector('.person');
+  assert.equal(await a.locator('.person').count(), 2);
+  const extra = await player();
+  await click(extra, 'join');
+  await extra.fill('#nick', 'Third');
+  await extra.fill('#code', code.toLowerCase());
+  await click(extra, 'connect:join');
+  await extra.waitForSelector('#toast.show');
+  assert.match(await extra.innerText('#toast'), /দুজন|Both seats/);
+  await extra.close();
+  await click(a, 'ready');
+  await click(b, 'ready');
+  await click(a, 'start');
+  await b.waitForSelector('.board');
+  assert.equal(await b.locator('[data-do="act:roll"]').count(), 0);
+  await click(a, 'act:roll');
+  await b.waitForSelector('.score');
+  assert.equal(await a.innerText('.score'), await b.innerText('.score'));
+  await a.fill('#message', 'Hello friend');
+  await click(a, 'send');
+  await b.waitForFunction(() => document.querySelector('#feed').textContent.includes('Hello friend'));
+  await b.reload();
+  await click(b, 'continue');
+  await b.waitForSelector('.board');
+  assert.equal(await a.innerText('.score'), await b.innerText('.score'));
+  // Resolve the random landing (buy, draw, stay or pay) before ending a turn.
+  async function finishTurn(page) {
+    for (let i = 0; i < 6; i++) {
+      const action = page.locator('.decision [data-do^="act:"]').first();
+      const key = await action.getAttribute('data-do');
+      await action.click();
+      if (key === 'act:end') return;
+      await page.waitForFunction(
+        (prev) => document.querySelector('.decision [data-do^="act:"]')?.dataset.do !== prev,
+        key,
+      );
+    }
+    assert.fail('Turn did not end');
+  }
+  await finishTurn(a);
+  await click(b, 'act:roll');
+  await a.waitForFunction(() => document.querySelector('.subtitle').innerText.includes('Guest'));
+  await b.waitForFunction(() => document.querySelector('.subtitle').innerText.includes('Guest'));
+  assert.equal(await a.innerText('.score'), await b.innerText('.score'));
+  await finishTurn(b);
+  const result = 'dialog.results[open] h2';
+  assert.equal(await a.innerText(result), await b.innerText(result));
+  assert.deepEqual(errors, []);
+  console.log('Two-player Pages room, invite, capacity, chat, guest resume and both turns passed.');
+} finally {
+  for (const p of browser.contexts().flatMap((c) => c.pages()))
+    console.log(
+      'Last notice:',
+      await p
+        .locator('#toast')
+        .textContent({ timeout: 1000 })
+        .catch(() => ''),
+    );
+  console.log('Page errors:', errors);
+  await browser.close();
+  server.close();
+}

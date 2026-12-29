@@ -292,10 +292,8 @@ function home() {
     (resume ? choice('continue', 'খেলা চালিয়ে যান|Continue game', Play, 'yellow') : '') +
     choice('solo', 'কম্পিউটারের সাথে খেলুন|Play vs computer', Bot, resume ? 'green' : 'yellow') +
     choice('local', 'একসাথে খেলুন|Local multiplayer', Users, 'green') +
-    (STATIC_SITE
-      ? ''
-      : choice('create', 'অনলাইন রুম তৈরি করুন|Create online room', Globe, 'green') +
-        choice('join', 'রুমে যোগ দিন|Join a room', LogIn, 'cream')) +
+    choice('create', 'অনলাইন রুম তৈরি করুন|Create online room', Globe, 'green') +
+    choice('join', 'রুমে যোগ দিন|Join a room', LogIn, 'cream') +
     '</nav><div class="links">' +
     btn('help', 'খেলার নিয়ম|How to play', BookOpen) +
     btn('stats', 'পরিসংখ্যান|Statistics', Trophy) +
@@ -541,7 +539,7 @@ function lobby() {
     ' · ' +
     num(list.length) +
     '/' +
-    num(6) +
+    num(STATIC_SITE && online() ? 2 : 6) +
     '</h3>' +
     list.map(person).join('') +
     (!online()
@@ -555,7 +553,11 @@ function lobby() {
         ) +
         circle('remove', Minus, 'কমান|Remove', list.length <= 2) +
         '</div>'
-      : '<small>' + tr('দর্শক|Spectators') + ' ' + num(room.people.length - list.length) + '</small>') +
+      : STATIC_SITE
+        ? '<small>' + tr(host()
+            ? 'বন্ধুকে আমন্ত্রণের লিংক পাঠান। খেলা শেষ হওয়া পর্যন্ত এই ট্যাব খোলা রাখুন।|Send your friend the invite link. Keep this tab open until the game ends.'
+            : 'দুজন প্রস্তুত হলে হোস্ট খেলা শুরু করবেন।|Once both players are ready, the host can start.') + '</small>'
+        : '<small>' + tr('দর্শক|Spectators') + ' ' + num(room.people.length - list.length) + '</small>') +
     '</div><div>' +
     profile +
     '</div></div><footer>' +
@@ -585,15 +587,19 @@ function joinDialog(create = false) {
       field('ডাকনাম|Nickname', input('nick', load('name', ''), 'আপনার নাম|Your name', 'maxlength="20"')) +
       (!create
         ? field('রুম কোড|Room code', input('code', invite, 'ABCD1234', 'maxlength="8"')) +
-          field('দর্শক|Spectate', '<input type="checkbox" id="watch">')
+          (STATIC_SITE ? '' : field('দর্শক|Spectate', '<input type="checkbox" id="watch">'))
         : '') +
       '</div>' +
+      (STATIC_SITE
+        ? '<p><small>' + tr('PeerJS দিয়ে দুই ডিভাইস সরাসরি যুক্ত হবে। শুধু পরিচিত বন্ধুর সঙ্গে খেলুন।|PeerJS connects the two devices directly. Play only with a trusted friend.') + '</small></p>'
+        : '') +
       btn(
         create ? 'connect:create' : 'connect:join',
         create ? 'রুম তৈরি করুন|Create room' : 'যোগ দিন|Join',
         LogIn,
         'primary wide',
       ),
+    'connect',
   );
 }
 
@@ -1326,22 +1332,40 @@ const notices = {
   reported: 'রিপোর্ট জমা হয়েছে|Report saved',
   ready: 'সবাই প্রস্তুত নয়|Waiting for players',
   taken: 'অন্য গুটি বা রং নিন|Token or colour taken',
-  full: 'আসন খালি নেই। দর্শক হিসেবে যোগ দিন।|No seat available. Try spectating.',
+  full: STATIC_SITE
+    ? 'রুমে দুজন খেলোয়াড় আছেন।|Both seats are taken.'
+    : 'আসন খালি নেই। দর্শক হিসেবে যোগ দিন।|No seat available. Try spectating.',
   name: 'নাম লিখুন|Enter a name',
 };
-function connect(payload) {
+async function connect(payload) {
   clearTimeout(retry);
   if (ws) {
     ws.onclose = null;
     ws.close();
   }
-  const socket = (ws = new WebSocket(
-    (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/room',
-  ));
+  const button = popup.querySelector('[data-do^="connect:"]');
+  const pending = (busy) => {
+    if (!button) return;
+    button.disabled = busy;
+    button.querySelector('span').textContent = busy ? tr('সংযোগ হচ্ছে…|Connecting…') : button.title;
+  };
+  pending(true);
+  try {
+    if (STATIC_SITE) {
+      const { peerRoom } = await import('./peer-room.js');
+      ws = peerRoom(payload);
+    } else {
+      ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/room');
+    }
+  } catch {
+    pending(false);
+    return toast('সংযোগ ব্যর্থ|Connection failed');
+  }
+  const socket = ws;
   socket.onopen = () => post(payload);
   socket.onmessage = (e) => {
     if (ws !== socket) return;
-    const x = JSON.parse(e.data);
+    const x = e.message ?? JSON.parse(e.data);
     if (x.error || x.notice) {
       toast(notices[x.error || x.notice]);
       if (x.error === 'missing' && payload.type === 'resume') {
@@ -1352,11 +1376,16 @@ function connect(payload) {
       return;
     }
     if (x.welcome) {
-      const { code, uid: id, secret, chat: history } = x.welcome;
+      const { code, uid: id, secret, chat: messages } = x.welcome;
       uid = id;
       session = { code, secret };
-      chat = history;
-      sessionStorage.setItem('nd-session', JSON.stringify(session));
+      chat = messages;
+      if (STATIC_SITE && payload.type === 'create') sessionStorage.removeItem('nd-session');
+      else sessionStorage.setItem('nd-session', JSON.stringify(session));
+      if (STATIC_SITE && invite) {
+        invite = '';
+        history.replaceState(null, '', location.pathname);
+      }
       popup.close();
       return;
     }
@@ -1416,7 +1445,13 @@ function connect(payload) {
   };
   socket.onclose = (e) => {
     if (socket !== ws) return;
+    pending(false);
     leaveVoice();
+    if (e.code === 4004) {
+      if (session || payload.type === 'resume') exit();
+      toast(notices.missing);
+      return;
+    }
     if (e.code === 4001) {
       exit();
       return;
@@ -1433,8 +1468,8 @@ function exit() {
   clearTimeout(animTimer);
   leaveVoice();
   if (ws) {
-    if (ws.readyState === 1 && session) post({ type: 'leave' });
     ws.onclose = null;
+    if (ws.readyState === 1 && session) post({ type: 'leave' });
     ws.close();
   }
   sessionStorage.removeItem('nd-session');
@@ -1597,6 +1632,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.id === 'message') say(chatDraft);
   if (e.key === 'Enter' && e.target.getAttribute('role') === 'button') e.target.click();
 });
+popup.addEventListener('close', () => {
+  if (popup.className === 'connect' && !session && ws) {
+    ws.onclose = null;
+    ws.close();
+    ws = null;
+  }
+});
 popup.addEventListener('click', (e) => {
   if (e.target === popup) {
     const b = popup.getBoundingClientRect();
@@ -1663,13 +1705,16 @@ document.addEventListener('click', async (e) => {
         break;
       case 'connect': {
         const name = $('#nick').value.trim();
+        const code = $('#code')?.value.trim().toUpperCase();
         if (!name) return toast(notices.name);
+        if (key === 'join' && !/^[A-F0-9]{8}$/.test(code))
+          return toast('৮ অক্ষরের রুম কোড দিন|Enter the 8-character room code');
         if (!navigator.onLine) return toast('ইন্টারনেট সংযোগ নেই|Offline');
         save('name', name);
         connect({
           type: key,
           name,
-          code: $('#code')?.value.trim().toUpperCase(),
+          code,
           watch: $('#watch')?.checked,
         });
         break;
@@ -1871,7 +1916,8 @@ document.addEventListener('click', async (e) => {
         const m = chat.find((a) => a.id === key);
         modal(
           m.name,
-          btn('silence:' + m.from, 'মিউট|Mute', VolumeX) + btn('flag:' + key, 'রিপোর্ট|Report', Flag),
+          btn('silence:' + m.from, 'মিউট|Mute', VolumeX) +
+            (STATIC_SITE ? '' : btn('flag:' + key, 'রিপোর্ট|Report', Flag)),
         );
         break;
       }
@@ -1900,7 +1946,7 @@ document.addEventListener('click', async (e) => {
   }
 });
 render();
-if (!STATIC_SITE && invite) joinDialog();
+if (invite) joinDialog();
 if ('serviceWorker' in navigator)
   window.addEventListener('load', () =>
     navigator.serviceWorker

@@ -21,6 +21,23 @@ await cp('assets', output + 'assets', { recursive: true });
 await copyFile('index.html', output + 'index.html');
 for (const pkg of ['@fontsource/baloo-da-2', '@fontsource/lilita-one', '@fontsource/hind-siliguri', 'lucide'])
   await copyFile('node_modules/' + pkg + '/LICENSE', output + pkg.split('/').at(-1) + '-license.txt');
+if (staticSite) {
+  const packages = [
+    'peerjs',
+    'peerjs-js-binarypack',
+    'eventemitter3',
+    '@msgpack/msgpack',
+    'webrtc-adapter',
+    'sdp',
+  ];
+  const notices = await Promise.all(
+    packages.map(async (pkg) => {
+      const file = pkg === 'webrtc-adapter' ? 'LICENSE.md' : 'LICENSE';
+      return pkg + '\n' + (await readFile('node_modules/' + pkg + '/' + file, 'utf8'));
+    }),
+  );
+  await writeFile(output + 'peerjs-license.txt', notices.join('\n\n'));
+}
 const files = [
   'index.html',
   'app.js',
