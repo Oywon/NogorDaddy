@@ -2,22 +2,26 @@ import { build } from 'esbuild';
 import { mkdir, cp, copyFile, readFile, writeFile, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 const staticSite = process.argv.includes('--static');
-const output = staticSite ? 'dist-pages/' : 'dist/';
+const output = staticSite ? (process.env.PAGES_OUT || 'test-output/site') + '/' : 'dist/';
 await mkdir(output, { recursive: true });
 if (staticSite) await writeFile(output + '.nojekyll', '');
-await build({
+const bundle = await build({
+  splitting: true,
+  metafile: true,
+  entryNames: 'app',
+  chunkNames: '[name]-[hash]',
   entryPoints: ['./client.js'],
   define: { STATIC_SITE: JSON.stringify(staticSite) },
   external: ['./assets/*'],
   bundle: true,
   format: 'esm',
   minify: true,
-  outfile: output + 'app.js',
+  outdir: output,
   loader: { '.woff2': 'file', '.woff': 'empty' },
   assetNames: 'assets/[name]-[hash]',
   target: 'es2021',
 });
-await cp('assets', output + 'assets', { recursive: true });
+await cp('assets', output + 'assets', { recursive: true, filter: (file) => !file.endsWith('title.webp') });
 await copyFile('index.html', output + 'index.html');
 for (const pkg of ['@fontsource/baloo-da-2', '@fontsource/lilita-one', '@fontsource/hind-siliguri', 'lucide'])
   await copyFile('node_modules/' + pkg + '/LICENSE', output + pkg.split('/').at(-1) + '-license.txt');
@@ -40,9 +44,12 @@ for (const pkg of ['@fontsource/baloo-da-2', '@fontsource/lilita-one', '@fontsou
 }
 const files = [
   'index.html',
-  'app.js',
-  'app.css',
-  ...(await readdir(output + 'assets')).map((name) => 'assets/' + name),
+  ...Object.keys(bundle.metafile.outputs)
+    .filter((f) => /\.(js|css)$/.test(f))
+    .map((f) => f.split('/').at(-1)),
+  ...(await readdir(output + 'assets'))
+    .filter((name) => name !== 'title.webp')
+    .map((name) => 'assets/' + name),
 ];
 const service = await readFile('offline.js', 'utf8');
 const digest = createHash('sha256').update(service);

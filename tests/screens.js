@@ -22,11 +22,11 @@ try {
       ]),
     );
   };
-  await p.goto('http://127.0.0.1:4173/');
+  await p.goto('http://127.0.0.1:' + (process.env.PORT || 4173) + '/');
   await shot('home');
   await shot('mobile', 390, 844);
   await shot('laptop', 1366, 768);
-  await p.click('[data-do=solo]');
+  await p.click('[data-do=local]');
   await shot('lobby');
   await p.click('[data-do=start]');
   await shot('board');

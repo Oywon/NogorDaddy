@@ -1,3 +1,5 @@
+import { roomStore } from './storage.js';
+import { createHmac, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { appendFileSync } from 'node:fs';
@@ -43,7 +45,19 @@ const wss = new WebSocketServer({
     }
   },
 });
+const store = roomStore(process.env.ROOM_DB || 'rooms.sqlite');
+server.once('close', () => store.close());
 const rooms = createRooms({
+  store,
+  ice() {
+    const servers = process.env.STUN_URL ? [{ urls: process.env.STUN_URL }] : [];
+    if (process.env.TURN_URL && process.env.TURN_SECRET) {
+      const username = Math.floor(Date.now() / 1000) + 3600 + ':' + randomUUID();
+      const credential = createHmac('sha1', process.env.TURN_SECRET).update(username).digest('base64');
+      servers.push({ urls: process.env.TURN_URL, username, credential });
+    }
+    return servers;
+  },
   report: (entry) => appendFileSync('reports.ndjson', JSON.stringify(entry) + '\n'),
 });
 wss.on('connection', (ws) => {
@@ -71,5 +85,5 @@ setInterval(() => {
 }, 20000).unref();
 export default server.listen(Number(process.env.PORT || 4173), process.env.HOST || '127.0.0.1', () => {
   const { address, port } = server.address();
-  console.log(`Nogor Daddy!  http://${address.includes(':') ? '[' + address + ']' : address}:${port}/`);
+  console.log(`Nogorpoti  http://${address.includes(':') ? '[' + address + ']' : address}:${port}/`);
 });

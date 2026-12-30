@@ -4,7 +4,7 @@ import { board, plots, decks } from '../data.js';
 import { act, game, actor, bot, worth, rent, rank, timeout, owned } from '../engine.js';
 const roster = (n) =>
   Array.from({ length: n }, (_, i) => ({ name: 'P' + i, token: i, color: i, bot: 1 + (i % 3) }));
-const create = () => game(roster(2));
+const create = () => game(roster(2), {}, () => 0);
 const play = (g, op, extra = {}) => act(g, actor(g), { op, ...extra }, () => 0);
 test('40 spaces, groups, unique cards', () => {
   assert.equal(board.length, 40);
@@ -72,6 +72,11 @@ test('set rent once and insolvency', () => {
     const amount = rent(g, board[2]);
     assert.equal(amount, board[2].base * 2);
     play(g, 'roll');
+    if (cash < amount) {
+      assert.equal(g.phase, 'debt');
+      assert.equal(g.players[1].received, 0);
+      play(g, 'bankrupt');
+    }
     assert.equal(g.players[1].received, Math.min(cash, amount));
     assert.throws(() => play(g, 'roll'));
     if (cash === 10) assert.equal(g.winner, 1);
@@ -135,7 +140,7 @@ test('timeout choices, tax, traffic and turn skips', () => {
   assert.equal(g.round, 3);
 });
 test('six players, escalating auction and invalid actions', () => {
-  const g = game(roster(6));
+  const g = game(roster(6), {}, () => 0);
   assert.throws(() => act(g, 2, { op: 'roll' }));
   play(g, 'roll');
   play(g, 'auction');
@@ -164,7 +169,7 @@ test('1,000 deterministic matches across all modes', () => {
       plays[p.bot - 1]++;
     });
     const rounds = [10, 20, 40, 0, 14][Math.floor(i / 5) % 5];
-    const g = game(players, { rounds });
+    const g = game(players, { rounds }, random);
     while (g.phase !== 'over') {
       const id = actor(g);
       assert.ok(!g.players[id].out);

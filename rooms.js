@@ -1,4 +1,4 @@
-import { act, actor, game, settings, timeout, validInt } from './engine.js';
+import { act, actor, bot, game, settings, timeout, validInt } from './engine.js';
 
 export function roomCode() {
   return crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0').toUpperCase();
@@ -7,6 +7,7 @@ export function roomCode() {
 const check = (test, error = 'invalid') => {
   if (!test) throw Error(error);
 };
+const random = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
 const send = (ws, msg) => ws?.send(JSON.stringify(msg));
 const broadcast = (r, msg) => r.people.forEach((m) => send(m.ws, msg));
 const seated = (r) => r.people.filter((m) => !m.watch);
@@ -18,7 +19,8 @@ const profile = (m) => ({
   avatar: m.avatar,
   ready: m.ready,
   watch: m.watch,
-  online: !!m.ws,
+  bot: m.bot || 0,
+  online: !!m.ws || !!m.bot,
   voice: !!m.voice,
 });
 const clean = (v, n) =>
@@ -28,10 +30,26 @@ const clean = (v, n) =>
         .trim()
         .slice(0, n)
     : '';
+function persist(r) {
+  try {
+    r.store?.save(r);
+    return true;
+  } catch {
+    broadcast(r, { error: 'storage' });
+    return false;
+  }
+}
 function update(r) {
+  if (!persist(r)) return false;
+  publish(r);
+  return true;
+}
+function publish(r) {
   const state = {
     code: r.code,
+    name: r.name,
     host: r.host,
+    matchId: r.matchId,
     people: r.people.map(profile),
     config: r.config,
     game: r.game ? { ...r.game, bags: undefined } : null,
@@ -61,16 +79,24 @@ function choose(r, m, x) {
   }
   const name = clean(x.name, 20);
   check(name, 'name');
+  check(
+    !r.people.some((q) => q !== m && q.name.normalize().toLowerCase() === name.normalize().toLowerCase()),
+    'duplicate',
+  );
   Object.assign(m, { name, color: x.color, avatar: x.avatar, token: x.token, ready: false });
 }
-function action(r, x) {
-  const g = r.game,
+function action(r, x, id = actor(r.game)) {
+  // Stage the next version separately. Failed writes must leave the last
+  // acknowledged turn intact, even when the timeout worker is the actor.
+  const g = r.store ? structuredClone(r.game) : r.game,
     who = actor(g),
     phase = g.phase;
-  act(g, who, x, () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32);
-  if (who !== actor(g) || phase !== g.phase || x.op === 'end')
-    r.deadline = Date.now() + g.config.timer * 1000;
-  update(r);
+  act(g, id, x, random);
+  const next = { ...r, game: g, botTime: Date.now() + 900 };
+  if (who !== actor(g) || phase !== g.phase || x.op === 'end' || x.op === 'cancel')
+    next.deadline = Date.now() + g.config.timer * 1000;
+  if (update(next)) Object.assign(r, next);
+  else r.retryAfter = Date.now() + 3000;
 }
 function leave(r, m, permanent) {
   m.ws = null;
@@ -84,9 +110,14 @@ function leave(r, m, permanent) {
   migrate(r);
   update(r);
 }
-// Each Pages host runs one private room. The Node service manages multiple rooms.
-export function createRooms({ peerCode, report } = {}) {
-  const rooms = new Map();
+/** Each Pages host runs one private room. The Node service manages multiple rooms.
+ * @param {{peerCode?: string, report?: (entry: object) => void,
+ * store?: {load:()=>Map<string,any>,save:(room:object)=>void,remove:(code:string)=>void},
+ * ice?: ()=>object[]}} options
+ */
+export function createRooms({ peerCode, report, store, ice } = {}) {
+  const rooms = store?.load() ?? new Map();
+  for (const r of rooms.values()) r.store = store;
   function connect(ws, local = false) {
     let r,
       m,
@@ -115,8 +146,16 @@ export function createRooms({ peerCode, report } = {}) {
             do {
               code = peerCode || roomCode();
             } while (rooms.has(code));
-            r = { code, people: [], chat: [], config: settings(x.config), created: now };
-            rooms.set(code, r);
+            r = {
+              store,
+              code,
+              name: clean(x.roomName, 32) || 'Nogorpoti',
+              people: [],
+              chat: [],
+              config: settings(x.config),
+              created: now,
+            };
+            check(clean(x.name, 20), 'name');
           } else r = rooms.get(x.code);
           check(r, 'missing');
           if (type === 'resume') {
@@ -136,20 +175,36 @@ export function createRooms({ peerCode, report } = {}) {
               Array.from({ length: n }, (_, i) => i).find((i) => !seated(r).some((a) => a[key] === i));
             choose(r, member, {
               ...x,
-              token: pick('token', 12) ?? 0,
+              token:
+                validInt(x.preferredToken, 0, 11) && !seated(r).some((a) => a.token === x.preferredToken)
+                  ? x.preferredToken
+                  : (pick('token', 12) ?? 0),
               color: pick('color', 6) ?? 0,
               avatar: x.avatar ?? 0,
             });
+            if (type === 'create') rooms.set(r.code, r);
             m = member;
             r.people.push(m);
+          }
+          if (!m.watch) {
+            if (r.paused && r.game) r.deadline = now + r.config.timer * 1000;
+            r.paused = false;
           }
           m.ws = ws;
           m.offline = null;
           m.voice = false;
           migrate(r);
+          if (!persist(r)) {
+            m.ws = null;
+            if (type !== 'resume') r.people = r.people.filter((a) => a !== m);
+            if (type === 'create') rooms.delete(r.code);
+            migrate(r);
+            m = null;
+            return;
+          }
           send(ws, { welcome: { uid: m.uid, secret: m.secret, code: r.code, chat: r.chat } });
           log(r, m, 'joined');
-          update(r);
+          publish(r);
           return;
         }
         check(m.ws === ws);
@@ -186,6 +241,7 @@ export function createRooms({ peerCode, report } = {}) {
         check(!m.watch);
         if (type === 'voice') {
           m.voice = x.on === true;
+          if (m.voice && ice) send(ws, { ice: ice() });
           update(r);
           return;
         }
@@ -196,27 +252,64 @@ export function createRooms({ peerCode, report } = {}) {
           return;
         }
         if (type === 'action') {
+          const id = seated(r).indexOf(m);
           check(
-            r.game && now < r.deadline && r.game.version === x.version && seated(r)[actor(r.game)] === m,
+            r.game &&
+              now < r.deadline &&
+              r.game.version === x.version &&
+              x.actionId === r.matchId + '-' + x.version + '-' + m.uid &&
+              (actor(r.game) === id || (x.action?.op === 'cancel' && r.game.trade?.from === id)),
             'stale',
           );
-          action(r, x.action);
+          check(typeof x.action?.op === 'string');
+          action(r, x.action, id);
           return;
         }
         if (type === 'again') {
           check(r.host === m.uid && r.game?.phase === 'over');
-          r.game = null;
-          r.people = r.people.filter((a) => a.ws);
-          seated(r).forEach((p) => (p.ready = false));
+          const people = r.people.filter((a) => a.ws || a.bot);
+          const next = {
+            ...r,
+            game: null,
+            matchId: null,
+            deadline: null,
+            people: people.map((p) => ({ ...p, ready: !!p.bot })),
+          };
+          if (!persist(next)) return;
+          // Keep member objects referenced by connected sockets.
+          for (const p of people) p.ready = !!p.bot;
+          Object.assign(r, next, { people });
+          publish(r);
+          return;
         } else {
           check(!r.game);
           if (type === 'profile') choose(r, m, x);
           else if (type === 'ready') m.ready = !m.ready;
           else {
             check(r.host === m.uid);
-            if (type === 'settings') {
+            if (type === 'bot') {
+              check(
+                !peerCode && validInt(x.level, 1, 3) && seated(r).length < 6 && r.people.length < 18,
+                'full',
+              );
+              const free = (key, n) =>
+                Array.from({ length: n }, (_, i) => i).find((i) => !seated(r).some((a) => a[key] === i));
+              const color = free('color', 6);
+              let num = 1;
+              while (r.people.some((a) => a.name.toLowerCase() === 'bot ' + num)) num++;
+              r.people.push({
+                uid: crypto.randomUUID(),
+                name: 'Bot ' + num,
+                bot: x.level,
+                color,
+                token: free('token', 12),
+                avatar: color,
+                ready: true,
+              });
+              seated(r).forEach((a) => (a.ready = !!a.bot));
+            } else if (type === 'settings') {
               r.config = settings(x.config);
-              seated(r).forEach((a) => (a.ready = false));
+              seated(r).forEach((a) => (a.ready = !!a.bot));
             } else if (type === 'kick') {
               const target = r.people.find((a) => a.uid === x.uid && a !== m);
               check(target);
@@ -226,18 +319,29 @@ export function createRooms({ peerCode, report } = {}) {
               return;
             } else {
               check(
-                type === 'start' && seated(r).length >= 2 && seated(r).every((a) => a.ws && a.ready),
+                type === 'start' &&
+                  seated(r).length >= 2 &&
+                  seated(r).every((a) => (a.ws || a.bot) && a.ready),
                 'ready',
               );
-              r.game = game(seated(r).map(profile), r.config);
-              r.deadline = now + r.config.timer * 1000;
+              const next = {
+                ...r,
+                matchId: crypto.randomUUID(),
+                game: game(seated(r).map(profile), r.config, random),
+                botTime: now + 900,
+                deadline: now + r.config.timer * 1000,
+              };
+              if (update(next)) Object.assign(r, next);
+              return;
             }
           }
         }
         update(r);
       } catch (err) {
         send(ws, {
-          error: ['taken', 'slow', 'missing', 'full', 'stale', 'ready', 'name'].includes(err.message)
+          error: ['duplicate', 'taken', 'slow', 'missing', 'full', 'stale', 'ready', 'name'].includes(
+            err.message,
+          )
             ? err.message
             : 'invalid',
         });
@@ -255,15 +359,24 @@ export function createRooms({ peerCode, report } = {}) {
         !r.people.some((m) => m.ws) &&
         now - Math.max(r.created, ...r.people.map((m) => m.offline || 0)) > 1800000
       ) {
+        try {
+          store?.remove(code);
+        } catch {
+          continue;
+        }
         rooms.delete(code);
         continue;
       }
-      const expired = r.people.filter((m) => !m.ws && (!r.game || m.watch) && now - m.offline > 90000);
+      const expired = r.people.filter(
+        (m) => !m.ws && !m.bot && (!r.game || m.watch) && now - m.offline > 90000,
+      );
       if (expired.length) {
         r.people = r.people.filter((m) => !expired.includes(m));
         update(r);
       }
-      if (r.game && r.game.phase !== 'over' && now >= r.deadline) action(r, timeout(r.game));
+      if (!r.game || r.game.phase === 'over' || r.paused || r.retryAfter > now) continue;
+      if (r.game.players[actor(r.game)].bot && now >= (r.botTime || 0)) action(r, bot(r.game));
+      else if (now >= r.deadline) action(r, timeout(r.game));
     }
   }
   return { connect, tick };

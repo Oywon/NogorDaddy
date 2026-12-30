@@ -15,16 +15,25 @@ export function settings(input = {}) {
     check(validInt(value, min, max));
     cfg[key] = value;
   }
+  for (const key of ['auctions', 'trading', 'events']) {
+    cfg[key] = input[key] ?? true;
+    check(typeof cfg[key] === 'boolean');
+  }
   return cfg;
 }
-export function game(players, cfg = {}) {
+export function game(players, cfg = {}, rng = Math.random) {
   check(validInt(players.length, 2, 6));
   for (const key of ['color', 'token']) check(new Set(players.map((p) => p[key])).size === players.length);
-  const config = settings(cfg);
+  const config = settings(cfg),
+    first = Math.floor(rng() * players.length);
+  check(validInt(first, 0, players.length - 1));
+
   return {
     config,
     start: Date.now(),
-    turn: 0,
+    first,
+    turn: first,
+    history: [players.map(() => config.money)],
     phase: 'roll',
     round: 1,
     version: 0,
@@ -39,6 +48,8 @@ export function game(players, cfg = {}) {
       ...p,
       id,
       cash: config.money,
+      profits: {},
+      trips: 0,
       pos: 0,
       received: 0,
       paid: 0,
@@ -75,7 +86,8 @@ export function rent(g, t) {
   if (a.loan) return 0;
   return Math.round(
     (t.rents[a.level] + (a.house ? t.base * e.houseRent : 0)) *
-      (a.owner !== null && full(g, t, a.owner) ? e.group : 1),
+      (a.owner !== null && full(g, t, a.owner) ? e.group : 1) *
+      (a.level && g.players[a.owner]?.boost >= g.round ? e.promotion : 1),
   );
 }
 export const redeem = (t) => Math.ceil(t.mortgage * e.repay - 1e-8);
@@ -86,6 +98,8 @@ export const cost = (g, t, op) =>
     upgrade: t.costs[g.lots[t.id].level],
     redeem: redeem(t),
     sell: -sale(g, t),
+    downgrade: -Math.floor(t.costs[g.lots[t.id].level - 1] * e.resale),
+    demolish: -Math.floor(t.house * e.resale),
     mortgage: -t.mortgage,
   })[op];
 export const bidMin = (g) => g.auction.bid + e.bid;
@@ -105,22 +119,34 @@ function manage(g, p, t, op) {
     price = cost(g, t, op);
   check(a.owner === p.id && Number.isFinite(price) && price <= p.cash);
   check(op === 'sell' || (op === 'redeem' ? a.loan : !a.loan));
-  if (op === 'upgrade') a.level++;
+  if (op === 'downgrade') {
+    check(a.level > 0);
+    a.level--;
+  } else if (op === 'demolish') {
+    check(a.house);
+    a.house = false;
+  } else if (op === 'upgrade') a.level++;
   else if (op === 'house') {
     check(!a.house);
     a.house = true;
-  } else if (op === 'sell') Object.assign(a, { owner: null, house: false, level: 0, loan: false, earned: 0 });
-  else a.loan = op === 'mortgage';
+  } else if (op === 'sell') {
+    delete a.basis;
+    delete a.acquired;
+    Object.assign(a, { owner: null, house: false, level: 0, loan: false, earned: 0 });
+  } else a.loan = op === 'mortgage';
   adjust(g, p, -price, op, t.id);
 }
 function pay(g, p, amount, label, recipient = null) {
-  // Liquidate lowest-yield investments first, then settle only the available cash.
-  const assets = owned(g, p.id).sort((a, b) => rent(g, a) - rent(g, b));
-  for (const op of ['mortgage', 'sell'])
-    for (const t of assets) {
-      if (p.cash >= amount) break;
-      if (op === 'sell' || !g.lots[t.id].loan) manage(g, p, t, op);
-    }
+  if (p.cash < amount) {
+    g.debt = { amount, label, recipient, tile: p.pos };
+    g.phase = 'debt';
+    return;
+  }
+  settle(g, p, { amount, label, recipient });
+}
+function settle(g, p, { amount, label, recipient }) {
+  g.debt = null;
+  g.phase = 'end';
   const actual = Math.min(amount, p.cash);
   adjust(g, p, -actual, label, p.pos, recipient);
   if (recipient !== null) {
@@ -129,8 +155,11 @@ function pay(g, p, amount, label, recipient = null) {
     p.paid += actual;
     other.received += actual;
     g.lots[p.pos].earned += actual;
+    other.profits ??= {};
+    other.profits[p.pos] = (other.profits[p.pos] || 0) + actual;
   }
   if (actual < amount) {
+    p.outRound = g.round;
     p.out = true;
     record(g, p, 'out');
     end(g);
@@ -144,11 +173,16 @@ function end(g) {
   g.managed = 0;
   const living = g.players.filter((p) => !p.out);
   while (living.length > 1) {
-    g.turn = (g.turn + 1) % g.players.length;
-    if (!g.turn) {
+    // Reverse each round at larger tables, preserving player and socket IDs.
+    const n = g.players.length,
+      reverse = n > 2 && g.round % 2 === 0;
+    const next = (g.turn + (reverse ? n - 1 : 1)) % n;
+    if (next === (reverse ? (g.first + n - 1) % n : g.first)) {
+      snapshot(g);
       if (g.config.rounds && g.round >= g.config.rounds) break;
       g.round++;
-    }
+      if (n === 2) g.turn = next;
+    } else g.turn = next;
     const p = g.players[g.turn];
     if (p.out) continue;
     if (p.skip) {
@@ -159,9 +193,24 @@ function end(g) {
     g.phase = 'roll';
     return;
   }
+  if (living.length <= 1) snapshot(g);
   g.phase = 'over';
   g.finish = Date.now();
-  g.winner = rank(g)[0].id;
+  const leader = rank(g)[0];
+  g.winner = leader.id;
+  g.winners = living
+    .filter((q) => worth(g, q.id) === worth(g, leader.id) && q.cash === leader.cash)
+    .map((q) => q.id);
+}
+function snapshot(g) {
+  g.history.push(g.players.map((q) => worth(g, q.id)));
+  if (g.history.length > 201) g.history.splice(1, 1);
+}
+export function maintenance(g, id) {
+  return Math.min(
+    g.config.salary,
+    owned(g, id).reduce((sum, t) => sum + g.lots[t.id].level * e.upkeep, 0),
+  );
 }
 function move(g, p, steps, rng) {
   p.pos += steps;
@@ -169,6 +218,8 @@ function move(g, p, steps, rng) {
     p.pos -= 40;
     p.laps++;
     adjust(g, p, g.config.salary, 'salary', 0);
+    const upkeep = maintenance(g, p.id);
+    if (upkeep) adjust(g, p, -upkeep, 'upkeep', 0);
   }
   const t = board[p.pos],
     a = g.lots[p.pos];
@@ -192,7 +243,7 @@ function move(g, p, steps, rng) {
       adjust(
         g,
         p,
-        e.fair + owned(g, p.id).filter((x) => g.lots[x.id].level && !g.lots[x.id].loan).length * e.bid,
+        e.fair + owned(g, p.id).filter((x) => g.lots[x.id].level && !g.lots[x.id].loan).length * e.fairBonus,
         'fair',
       );
       break;
@@ -204,6 +255,7 @@ function move(g, p, steps, rng) {
       break;
     case 'luck':
     case 'gift': {
+      if (!g.config.events) break;
       const bag = g.bags[t.kind];
       if (!bag.length) bag.push(...decks[t.kind].keys());
       const index = bag.splice(Math.floor(rng() * bag.length), 1)[0];
@@ -216,6 +268,8 @@ function move(g, p, steps, rng) {
 function purchase(g, p, t, price) {
   check(g.lots[t.id].owner === null && price <= p.cash);
   g.lots[t.id].owner = p.id;
+  g.lots[t.id].basis = price;
+  g.lots[t.id].acquired = price;
   adjust(g, p, -price, 'buy', t.id);
   g.phase = 'end';
 }
@@ -246,46 +300,84 @@ function validateOffer(g, p, x) {
     [x.give, p],
     [x.take, other],
   ])
-    if (tile !== null) check(validInt(tile, 0, 39) && g.lots[tile]?.owner === owner.id && !g.lots[tile].loan);
+    if (tile === 'ticket') check(owner.tickets > 0);
+    else if (tile !== null)
+      check(
+        validInt(tile, 0, 39) &&
+          g.lots[tile]?.owner === owner.id &&
+          !g.lots[tile].loan &&
+          !(g.debt?.recipient != null && g.debt.tile === tile),
+      );
   check((x.give !== null || x.money > 0) && (x.take !== null || x.money < 0));
 }
 export function act(g, id, x, rng = Math.random) {
-  check(g.phase !== 'over' && actor(g) === id);
+  const cancel = x.op === 'cancel' && g.trade?.from === id;
+  check(g.phase !== 'over' && (actor(g) === id || cancel));
   const p = g.players[id],
     op = x.op,
     t = board[p.pos];
   if (g.trade) {
-    check(['accept', 'reject'].includes(op));
+    check(cancel || ['accept', 'reject', 'counter'].includes(op));
     const deal = g.trade,
-      sender = g.players[g.turn];
+      sender = g.players[deal.from];
+    if (op === 'counter') {
+      check(x.to === sender.id && deal.revisions < 3);
+      validateOffer(g, p, x);
+      g.trade = {
+        from: id,
+        to: x.to,
+        give: x.give,
+        take: x.take,
+        money: x.money,
+        revisions: deal.revisions + 1,
+      };
+      g.version++;
+      return g;
+    }
     if (op === 'accept') {
       validateOffer(g, sender, deal);
-      for (const [tile, buyer] of [
-        [deal.give, p],
-        [deal.take, sender],
+      // Record the surrendered site's book value and signed cash paid.
+      const book = (tile) => (Number.isInteger(tile) ? value(g, board[tile]) : 0);
+      for (const [tile, buyer, amount] of [
+        [deal.give, p, book(deal.take) - deal.money],
+        [deal.take, sender, book(deal.give) + deal.money],
       ])
-        if (tile !== null) {
+        if (tile === 'ticket') {
+          const seller = buyer === p ? sender : p;
+          seller.tickets--;
+          buyer.tickets = (buyer.tickets || 0) + 1;
+        } else if (tile !== null) {
+          g.lots[tile].basis = amount - (book(tile) - board[tile].price);
+          g.lots[tile].acquired = amount;
           g.lots[tile].owner = buyer.id;
           g.lots[tile].earned = 0;
         }
-      adjust(g, sender, -deal.money, 'trade', deal.take, p.id);
-      adjust(g, p, deal.money, 'trade', deal.give, sender.id);
-    } else record(g, p, 'reject');
+      adjust(g, sender, -deal.money, 'trade', deal.take === 'ticket' ? null : deal.take, p.id);
+      adjust(g, p, deal.money, 'trade', deal.give === 'ticket' ? null : deal.give, sender.id);
+    } else record(g, p, cancel ? 'cancel' : 'reject');
     g.trade = null;
   } else if (g.auction) {
     check(['bid', 'pass'].includes(op));
     auctionStep(g, op);
-  } else if (['house', 'upgrade', 'mortgage', 'redeem', 'sell'].includes(op)) {
-    check(['roll', 'end', 'buy'].includes(g.phase) && validInt(x.tile, 0, 39) && g.lots[x.tile]);
+  } else if (['house', 'upgrade', 'mortgage', 'redeem', 'sell', 'downgrade', 'demolish'].includes(op)) {
+    check(['roll', 'end', 'buy', 'debt'].includes(g.phase) && validInt(x.tile, 0, 39) && g.lots[x.tile]);
+    if (g.debt) check(['mortgage', 'sell', 'downgrade', 'demolish'].includes(op));
     manage(g, p, board[x.tile], op);
     g.managed = (g.managed || 0) + 1;
   } else if (op === 'offer') {
-    check(['roll', 'end', 'buy'].includes(g.phase) && !g.offered);
+    check(['roll', 'end', 'buy', 'debt'].includes(g.phase) && g.config.trading && !g.offered);
     validateOffer(g, p, x);
-    g.trade = { to: x.to, give: x.give, take: x.take, money: x.money };
+    g.trade = { from: id, revisions: 0, to: x.to, give: x.give, take: x.take, money: x.money };
     g.offered = true;
   } else
     switch (g.phase) {
+      case 'debt':
+        if (op === 'bankrupt') {
+          check(canBankrupt(g));
+          for (const k of owned(g, id)) manage(g, p, k, 'sell');
+        } else check(op === 'settle' && p.cash >= g.debt.amount);
+        settle(g, p, g.debt);
+        break;
       case 'roll': {
         check(op === 'roll');
         g.dice = [1 + Math.floor(rng() * 6), 1 + Math.floor(rng() * 6)];
@@ -298,17 +390,28 @@ export function act(g, id, x, rng = Math.random) {
         if (op === 'buy') purchase(g, p, t, t.price);
         else {
           check(op === 'auction');
+          if (!g.config.auctions) {
+            g.phase = 'end';
+            break;
+          }
           g.auction = { tile: p.pos, next: p.id, passed: [], high: null, bid: 0 };
           g.phase = 'auction';
           auctionStep(g, 'pass');
         }
         break;
       case 'card': {
-        check(op === 'draw');
         const [sum, , , steps] = decks[g.card.deck][g.card.index];
+        check(
+          op === 'draw' || (op === 'invest' && ['risk', 'promotion'].includes(steps) && p.cash >= e.risk),
+        );
         g.phase = 'end';
         g.card = null;
-        if (steps === 3) move(g, p, 3, rng);
+        if (steps === 'ticket') p.tickets = (p.tickets || 0) + 1;
+        if (op === 'invest') {
+          adjust(g, p, -e.risk, 'invest', p.pos);
+          if (steps === 'promotion') p.boost = g.round + e.promotionRounds;
+          else if (rng() < e.riskChance) adjust(g, p, e.reward + sum, 'gift', p.pos);
+        } else if (steps === 3) move(g, p, 3, rng);
         else if (steps === -1) p.skip = true;
         else if (sum > 0) {
           p.lucky++;
@@ -322,10 +425,13 @@ export function act(g, id, x, rng = Math.random) {
             validInt(x.tile, 0, 39) &&
               board[x.tile].kind === 'travel' &&
               p.pos !== x.tile &&
-              p.cash >= t.fare,
+              (p.tickets > 0 || p.cash >= t.fare),
           );
-          adjust(g, p, -t.fare, 'travel', x.tile);
+          const fare = p.tickets > 0 ? 0 : t.fare;
+          if (!fare) p.tickets--;
+          adjust(g, p, -fare, 'travel', x.tile);
           p.pos = x.tile;
+          p.trips = (p.trips || 0) + 1;
         } else check(op === 'stay');
         g.phase = 'end';
         break;
@@ -349,45 +455,94 @@ export function act(g, id, x, rng = Math.random) {
   g.version++;
   return g;
 }
-export function bot(g, difficulty = g.players[actor(g)].bot || 1) {
+// Use public positions and the triangular distribution of two fair dice.
+export function landingChance(from, to) {
+  const distance = (to - from + board.length) % board.length;
+  return Math.max(0, 6 - Math.abs(7 - distance)) / 36;
+}
+export function bot(g, difficulty = g.players[actor(g)].bot || 1, rng = Math.random) {
   const p = g.players[actor(g)],
     id = p.id,
     smart = difficulty > 1,
     hard = difficulty === 3;
+  const style = p.strategy || 'balanced';
+  if (g.debt && !g.trade) return debtFallback(g);
   const mine = owned(g, id),
     near = (t) => mine.filter((k) => k.group === t.group).length;
+  const rivals = g.players.filter((q) => !q.out && q.id !== id);
   const risk = hard
-    ? Math.max(
-        0,
-        ...Array.from({ length: 11 }, (_, i) => board[(p.pos + i + 2) % 40])
-          .filter((t) => t.price && g.lots[t.id].owner !== null && g.lots[t.id].owner !== id)
-          .map((t) => rent(g, t)),
-      )
+    ? plots.reduce((total, t) => {
+        const owner = g.lots[t.id].owner;
+        const chance = landingChance(p.pos, t.id);
+        return total + (chance && owner !== null && owner !== id ? chance * rent(g, t) : 0);
+      }, 0)
     : 0;
+  const block = (t) =>
+    hard &&
+    rivals.some(
+      (q) =>
+        plots.filter((k) => k.group === t.group && g.lots[k.id].owner === q.id).length === 2 &&
+        worth(g, q.id) >= worth(g, id) * 0.85,
+    );
   const late = g.config.rounds && g.config.rounds - g.round <= 2;
-  const reserve = late ? 100 : smart ? Math.max(450, Math.min(1500, risk)) : 200;
+  const reserve = late
+    ? 60
+    : ({
+        conservative: 1200,
+        aggressive: 0,
+        random: style === 'random' ? Math.floor(rng() * 950) : 0,
+        upgrade: 250,
+        group: 350,
+        income: 400,
+      }[style] ?? (hard ? Math.min(750, 240 + 1.4 * risk) : smart ? 420 : 650));
   const score = (t) => value(g, t) + Math.round(t.price * 0.18 * near(t));
   if (g.trade) {
     const { take, give, money } = g.trade;
-    const benefit = money + (give ? score(board[give]) : 0) - (take ? score(board[take]) : 0);
+    const estimate = (tile) => (tile === 'ticket' ? 100 : tile ? score(board[tile]) : 0);
+    const benefit = money + estimate(give) - estimate(take);
     return { op: benefit >= 0 && p.cash + money >= reserve ? 'accept' : 'reject' };
   }
   if (g.auction) {
     const t = board[g.auction.tile];
     return {
-      op: bidMin(g) <= Math.min(p.cash - reserve, smart ? score(t) : t.price * 0.65) ? 'bid' : 'pass',
+      op:
+        bidMin(g) <=
+        Math.min(
+          p.cash - reserve,
+          smart ? Math.min(score(t), t.price * (near(t) === 2 ? 1.25 : block(t) ? 1 : 0.95)) : t.price * 0.45,
+        )
+          ? 'bid'
+          : 'pass',
     };
   }
   const t = board[p.pos];
-  if (g.phase === 'card') return { op: 'draw' };
+  if (g.phase === 'card') {
+    const choice = decks[g.card.deck][g.card.index][3];
+    return {
+      op:
+        choice === 'risk' && p.cash >= reserve + e.risk && ['aggressive', 'random'].includes(style)
+          ? 'invest'
+          : 'draw',
+    };
+  }
   if (g.phase === 'travel') {
     const dest = board.find((k) => k.kind === 'travel' && k.id > p.pos && k.id >= 25);
     return hard && dest && p.cash > reserve + t.fare ? { op: 'travel', tile: dest.id } : { op: 'stay' };
   }
   if (g.phase === 'jam') return { op: p.cash >= reserve + e.traffic ? 'pay' : 'wait' };
   if (g.phase === 'roll') return { op: 'roll' };
-  if (g.phase === 'buy') return { op: p.cash >= t.price + (near(t) === 2 ? 0 : reserve) ? 'buy' : 'auction' };
-  if (hard && !g.offered && !late) {
+  if (g.phase === 'buy') {
+    const want =
+      style === 'random'
+        ? rng() < 0.65
+        : style === 'upgrade'
+          ? mine.length < 4 || near(t) > 0
+          : style === 'group'
+            ? mine.length < 3 || near(t) > 0
+            : smart || t.price <= 950;
+    return { op: want && p.cash >= t.price + (near(t) === 2 || block(t) ? 0 : reserve) ? 'buy' : 'auction' };
+  }
+  if (g.config.trading && smart && !g.offered && !late) {
     const wanted = plots.find(
       (k) =>
         near(k) === 2 &&
@@ -413,16 +568,43 @@ export function bot(g, difficulty = g.players[actor(g)].bot || 1) {
               : op === 'house'
                 ? k.base * e.houseRent
                 : k.rents[a.level];
-          return { op, price, tile: k.id, roi: (gain / price) * (full(g, k, id) ? e.group : 1) };
+          const demand = hard ? rivals.reduce((s, q) => s + landingChance(q.pos, k.id), 0) : 0;
+          return {
+            op,
+            price,
+            tile: k.id,
+            roi: (gain / price) * (full(g, k, id) ? e.group : 1) * (1 + demand * (late ? 6 : 2)),
+          };
         });
       })
       .filter((o) => o.price + reserve <= p.cash && (!late || o.op !== 'redeem'));
-    if (options.length && (smart || p.cash > 2000))
-      return hard ? options.sort((a, b) => b.roi - a.roi)[0] : options[0];
+    // Preserve room for new purchases instead of exhausting cash on every build.
+    const buildNow = hard
+      ? late || p.cash > (rivals.length === 1 ? 2000 : 1350) || options.some((o) => o.roi > 0.7)
+      : smart
+        ? late || p.cash > 1850 || style === 'upgrade' || style === 'income'
+        : p.cash > 2800;
+    if (options.length && buildNow)
+      return hard || ['upgrade', 'income'].includes(style)
+        ? options.sort((a, b) => (style === 'income' ? b.roi * b.price - a.roi * a.price : b.roi - a.roi))[0]
+        : options[0];
   }
   return { op: 'end' };
 }
+export function canBankrupt(g) {
+  const p = g.players[g.turn];
+  return !!g.debt && p.cash + owned(g, p.id).reduce((s, t) => s + sale(g, t), 0) < g.debt.amount;
+}
+function debtFallback(g) {
+  const p = g.players[g.turn];
+  if (p.cash >= g.debt.amount) return { op: 'settle' };
+  if (canBankrupt(g)) return { op: 'bankrupt' };
+  const list = owned(g, p.id).sort((a, b) => rent(g, a) - rent(g, b));
+  const active = list.find((t) => !g.lots[t.id].loan);
+  return active ? { op: 'mortgage', tile: active.id } : { op: 'sell', tile: list[0].id };
+}
 export function timeout(g) {
+  if (g.debt && !g.trade) return debtFallback(g);
   return {
     op: g.trade
       ? 'reject'

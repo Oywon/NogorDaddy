@@ -1,11 +1,12 @@
 import { Peer } from 'peerjs';
 import { createRooms, roomCode } from './rooms.js';
 
-const addressFor = (code) => 'nogordaddy-v1-' + code;
+const addressFor = (code) => 'nogorpoti-v2-' + code;
 
 // A remote host controls its snapshots. Only escaped names, chat text and
 // WebRTC signalling may contain free text. Other strings are protocol IDs.
 function readSnapshot(data, code) {
+  if (JSON.parse(data).ice) return {};
   const message = JSON.parse(data, (key, value) => {
     if (
       typeof value === 'string' &&

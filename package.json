@@ -1,5 +1,5 @@
 {
-  "name": "nogor-daddy",
+  "name": "nogorpoti",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -8,10 +8,16 @@
     "start": "node server.js",
     "build": "node build.js",
     "build:pages": "node build.js --static",
-    "test": "node --test tests/engine.test.js",
-    "test:browser": "node tests/browser.js && node tests/play.js",
+    "lint": "prettier --check *.js \"tests/*.js\" \"tools/*.js\" style.css index.html",
+    "typecheck": "tsc --noEmit --allowJs --checkJs --target es2023 --module nodenext --skipLibCheck engine.js data.js saves.js rooms.js viewer.js audio.js",
+    "test": "node --test tests/*.test.js",
+    "test:integration": "node --test tests/rooms.test.js tests/restart.test.js",
+    "test:simulation": "node tools/simulate.js 4000 fair && node tools/simulate.js 2000 mixed && node tools/simulate.js 2000 difficulty",
+    "test:browser": "node tools/e2e.js browser play",
+    "test:e2e": "node tools/e2e.js",
+    "test:crossplay": "node tools/crossplay.js",
     "test:pages": "node tests/pages.js",
-    "test:screens": "node tests/screens.js"
+    "test:screens": "node tools/e2e.js screens"
   },
   "dependencies": {
     "@fontsource/baloo-da-2": "^5.1.0",
@@ -26,7 +32,8 @@
     "esbuild": "^0.25.0",
     "playwright": "^1.50.0",
     "prettier": "^3.10.3",
-    "sharp": "^0.34.0"
+    "sharp": "^0.34.0",
+    "typescript": "^5.9.3"
   },
   "allowScripts": {
     "express@5.3.0": true

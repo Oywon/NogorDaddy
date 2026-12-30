@@ -121,9 +121,16 @@ try {
   await wait(() => states.get(a).people.filter((p) => p.voice).length === 2);
   await a.waitForFunction(() => window.pcs.some((pc) => pc.connectionState === 'connected'));
   await c.waitForFunction(() => window.pcs.some((pc) => pc.connectionState === 'connected'));
+  await click(a, 'mic');
+  assert.ok(
+    await a.evaluate(() => window.pcs.some((pc) => pc.getSenders().some((s) => s.track?.enabled === false))),
+  );
+  await click(a, 'mic');
+  assert.ok(await a.evaluate(() => window.pcs.some((pc) => pc.getSenders().some((s) => s.track?.enabled))));
   await click(a, 'voice');
   await click(c, 'voice');
   await wait(() => states.get(a).people.every((p) => !p.voice));
+  await a.waitForFunction(() => window.pcs.every((pc) => pc.connectionState === 'closed'));
   console.log('Chat, typing, voice opt-in and spectator passed');
   await wait(() => states.get(a).game.version === 1, 13000);
   assert.equal(states.get(a).game.rolls, 1);
@@ -190,6 +197,12 @@ try {
   await d.waitForFunction(() => Array.from(document.images).every((i) => i.complete && i.naturalWidth));
   await d.waitForFunction(() => document.fonts.status === 'loaded');
   for (const [width, height] of [
+    [320, 568],
+    [375, 812],
+    [412, 915],
+    [1024, 768],
+    [1366, 768],
+    [1920, 1080],
     [1440, 900],
     [1280, 720],
     [768, 1024],

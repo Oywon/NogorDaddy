@@ -19,7 +19,10 @@ try {
   const state = () => p.evaluate(() => JSON.parse(localStorage.getItem('nd-save')).g);
   const checkOwnerColor = async (tile, id) => {
     const player = (await state()).players[id];
-    const channels = colors[player.color].slice(1).match(/../g).map((x) => parseInt(x, 16));
+    const channels = colors[player.color]
+      .slice(1)
+      .match(/../g)
+      .map((x) => parseInt(x, 16));
     const expected = 'rgb(' + channels.join(', ') + ')';
     const cell = p.locator('.tile[data-do="tile:' + tile + '"]');
     const paint = await cell.evaluate((el) => {
@@ -29,11 +32,14 @@ try {
     assert.deepEqual(paint, [expected, expected]);
     assert.ok((await cell.getAttribute('title')).includes(player.name));
   };
-  await p.goto('http://127.0.0.1:4173/');
+  await p.goto('http://127.0.0.1:' + (process.env.PORT || 4173) + '/');
   await click('local');
   await click('config');
   await p.fill('#rounds', '2');
   await click('apply');
+  await p.evaluate(() => {
+    Math.random = () => 0;
+  });
   await click('start');
   assert.equal(await p.locator('.dice .cube').count(), 2);
   assert.equal(await p.locator('.dice .cube > span').count(), 12);
@@ -63,6 +69,7 @@ try {
   await checkOwnerColor(2, 0);
   for (const action of ['house', 'upgrade', 'mortgage', 'redeem']) {
     await click('tile:2');
+    if (action === 'mortgage') await click('confirm:mortgage:2');
     await click('act:' + action + ':2');
   }
   const lot = (await state()).lots[2];
@@ -103,11 +110,19 @@ try {
   await click('lobby');
   await click('leave');
   await click('solo');
+  await click('config');
+  await p.fill('#rounds', '2');
+  await click('apply');
   await click('start');
   await click('act:roll');
   await click('act:buy');
   await click('act:end');
   await p.waitForFunction(() => JSON.parse(localStorage.getItem('nd-save')).g.round === 2);
+  await click('act:roll');
+  await click('act:buy');
+  await click('act:end');
+  await p.waitForSelector('dialog.results[open]', { timeout: 18000 });
+  assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('nd-stats')).length), 2);
   console.log('Animated local match, trade, auction, results and solo bot passed');
   assert.deepEqual(errors, []);
 } finally {

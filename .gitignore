@@ -3,6 +3,8 @@ dist/
 dist-pages/
 .env
 .env.*
+!.env.example
+*.sqlite*
 .private/
 test-output/
 reports.ndjson

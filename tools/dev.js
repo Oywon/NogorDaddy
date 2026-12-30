@@ -9,13 +9,15 @@ const url = new URL('http://127.0.0.1/');
 url.hostname = browserHost.includes(':') ? `[${browserHost}]` : browserHost;
 url.port = String(port);
 
-const existing = port && await fetch(url, {
-  redirect: 'manual',
-  signal: AbortSignal.timeout(1500),
-}).catch(() => null);
+const existing =
+  port &&
+  (await fetch(url, {
+    redirect: 'manual',
+    signal: AbortSignal.timeout(1500),
+  }).catch(() => null));
 
-if (existing?.ok && (await existing.text()).includes('<title>Nogor Daddy!')) {
-  console.log(`Nogor Daddy! already running at ${url.href}`);
+if (existing?.ok && (await existing.text()).includes('<title>Nogorpoti')) {
+  console.log(`Nogorpoti already running at ${url.href}`);
 } else {
   if (existing) process.env.PORT = '0';
   const { default: server } = await import('../server.js');
@@ -24,11 +26,14 @@ if (existing?.ok && (await existing.text()).includes('<title>Nogor Daddy!')) {
 }
 
 if (process.env.BROWSER !== 'none') {
-  const [command, ...args] = process.platform === 'win32'
-    ? ['rundll32.exe', 'url.dll,FileProtocolHandler']
-    : [process.platform === 'darwin' ? 'open' : 'xdg-open'];
+  const [command, ...args] =
+    process.platform === 'win32'
+      ? ['rundll32.exe', 'url.dll,FileProtocolHandler']
+      : [process.platform === 'darwin' ? 'open' : 'xdg-open'];
   const browser = spawn(command, [...args, url.href], { stdio: 'ignore', windowsHide: true });
   const manual = () => console.log(`Open ${url.href} in your browser.`);
   browser.on('error', manual);
-  browser.on('exit', (code) => { if (code) manual(); });
+  browser.on('exit', (code) => {
+    if (code) manual();
+  });
 }

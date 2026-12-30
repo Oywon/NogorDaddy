@@ -4,7 +4,7 @@ import express from 'express';
 import { chromium } from 'playwright';
 
 const app = express();
-app.use('/NogorDaddy', express.static('dist-pages'));
+app.use('/NogorDaddy', express.static(process.env.PAGES_OUT || 'test-output/site'));
 const server = app.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const url = process.env.PAGES_URL || 'http://127.0.0.1:' + server.address().port + '/NogorDaddy/';
@@ -12,6 +12,7 @@ const nodeSide = process.env.NODE_SIDE;
 let nodeServer,
   nodeUrl = process.env.NODE_URL;
 if (nodeSide && !nodeUrl) {
+  process.env.ROOM_DB = ':memory:';
   process.env.PORT = '0';
   process.env.HOST = '127.0.0.1';
   nodeServer = (await import('../server.js')).default;
@@ -66,6 +67,7 @@ async function player(link = url, mobile = false) {
 try {
   const a = await player(nodeSide === 'host' ? nodeUrl : url);
   await click(a, 'create');
+  if (nodeSide === 'host') await a.check('#crossPlay');
   await a.fill('#nick', 'Host');
   await click(a, 'connect:create');
   const code = await a.locator('.invite strong').innerText();
@@ -85,6 +87,7 @@ try {
   await click(a, 'close');
   const b = await player(nodeSide === 'guest' ? nodeUrl : url, true);
   await click(b, 'join');
+  if (nodeSide === 'guest') await b.check('#crossPlay');
   await b.fill('#nick', 'Guest');
   await b.press('#nick', 'Enter');
   assert.equal(await b.evaluate(() => document.activeElement.id), 'code');
@@ -129,8 +132,10 @@ try {
   await click(b, 'ready');
   await click(a, 'start');
   await b.waitForSelector('.board');
-  assert.equal(await b.locator('[data-do="act:roll"]').count(), 0);
-  await click(a, 'act:roll');
+  await a.waitForSelector('.board');
+  const [first, second] = (await a.locator('[data-do="act:roll"]').count()) ? [a, b] : [b, a];
+  assert.equal(await second.locator('[data-do="act:roll"]').count(), 0);
+  await click(first, 'act:roll');
   await b.waitForSelector('.score');
   assert.equal(await a.innerText('.score'), await b.innerText('.score'));
   await a.fill('#message', 'Hello friend');
@@ -154,12 +159,13 @@ try {
     }
     assert.fail('Turn did not end');
   }
-  await finishTurn(a);
-  await click(b, 'act:roll');
-  await a.waitForFunction(() => document.querySelector('.subtitle').innerText.includes('Guest'));
-  await b.waitForFunction(() => document.querySelector('.subtitle').innerText.includes('Guest'));
+  await finishTurn(first);
+  await click(second, 'act:roll');
+  const name = second === b ? 'Guest' : 'Host';
+  for (const p of [a, b])
+    await p.waitForFunction((name) => document.querySelector('.subtitle').innerText.includes(name), name);
   assert.equal(await a.innerText('.score'), await b.innerText('.score'));
-  await finishTurn(b);
+  await finishTurn(second);
   const result = 'dialog.results[open] h2';
   assert.equal(await a.innerText(result), await b.innerText(result));
   assert.deepEqual(errors, []);

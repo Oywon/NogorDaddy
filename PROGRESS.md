@@ -7,6 +7,8 @@
 - [x] Menus, board, bots, sound and results
 - [x] Build, browser testing and handoff
 
+This file records the earlier build. The [upgrade log](DEVELOPMENT_PROGRESS.md) and [test report](TEST_REPORT.md) cover the current release.
+
 ## Implemented
 
 - [x] Bangla-first menu, English toggle, lobby, rules, game settings, quick, classic, long, survival and custom modes.

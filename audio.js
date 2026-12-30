@@ -1,4 +1,26 @@
-let ctx, fx, ambient, stream, settings, send, me;
+let iceServers = [],
+  voiceGeneration = 0;
+export function configureVoice(servers) {
+  iceServers = servers;
+}
+export function muteMic() {
+  const track = stream?.getAudioTracks()[0];
+  if (track) track.enabled = !track.enabled;
+}
+export const micMuted = () => stream?.getAudioTracks()[0]?.enabled === false;
+export async function talking() {
+  const active = [];
+  for (const [id, v] of peers) {
+    if (v.audio.muted) continue;
+    const stats = await v.pc.getStats();
+    stats.forEach((s) => {
+      if (s.type === 'inbound-rtp' && s.audioLevel > 0.02) active.push(id);
+      if (s.type === 'media-source' && s.audioLevel > 0.02 && !micMuted()) active.push(me);
+    });
+  }
+  return active;
+}
+let ctx, fx, environment, ambient, stream, settings, send, me;
 const music = new Audio();
 music.loop = true;
 music.preload = 'none';
@@ -6,21 +28,24 @@ const peers = new Map();
 export function initSound(opts) {
   settings = opts;
   if (!music.src) music.src = 'assets/river.mp3';
-  music.volume = opts.music / 100;
+  music.volume = (opts.master * opts.music) / 10000;
   if (opts.music) music.play().catch(() => {});
   else music.pause();
   if (!ctx && window.AudioContext) {
     ctx = new AudioContext();
     fx = ctx.createGain();
     fx.connect(ctx.destination);
+    environment = ctx.createGain();
+    environment.connect(ctx.destination);
   }
   if (ctx) {
     ctx.resume();
-    fx.gain.value = opts.effects / 100;
+    fx.gain.value = (opts.master * opts.effects) / 10000;
+    environment.gain.value = (opts.master * opts.environment) / 10000;
   }
-  for (const v of peers.values()) v.audio.volume = opts.voice / 100;
+  for (const v of peers.values()) v.audio.volume = (opts.master * opts.voice) / 10000;
 }
-function tone(f, duration, delay = 0, end = f, volume = 0.16, type = 'sine') {
+function tone(f, duration, delay = 0, end = f, volume = 0.16, type = 'sine', output = fx) {
   if (!ctx) return;
   const o = ctx.createOscillator(),
     gain = ctx.createGain(),
@@ -31,7 +56,7 @@ function tone(f, duration, delay = 0, end = f, volume = 0.16, type = 'sine') {
   gain.gain.setValueAtTime(volume, time);
   gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
   o.connect(gain);
-  gain.connect(fx);
+  gain.connect(output);
   o.start(time);
   o.stop(time + duration);
 }
@@ -74,11 +99,11 @@ export function ambience(kind) {
   s.loop = true;
   s.connect(f);
   f.connect(gain);
-  gain.connect(fx);
+  gain.connect(environment);
   s.start();
   let timer = setInterval(() => {
-    if (kind === 'market') tone(160 + Math.random() * 230, 0.32, 0, 320, 0.025);
-    if (kind === 'boat') tone(170, 0.5, 0, 150, 0.04);
+    if (kind === 'market') tone(160 + Math.random() * 230, 0.32, 0, 320, 0.025, 'sine', environment);
+    if (kind === 'boat') tone(170, 0.5, 0, 150, 0.04, 'sine', environment);
   }, 3700);
   ambient = {
     kind,
@@ -89,6 +114,8 @@ export function ambience(kind) {
   };
 }
 export function leaveVoice() {
+  voiceGeneration++;
+  iceServers = [];
   stream?.getTracks().forEach((t) => t.stop());
   stream = null;
   for (const [id] of peers) drop(id);
@@ -103,7 +130,15 @@ export async function toggleVoice(uid, post) {
   me = uid;
   send = post;
   if (stream) leaveVoice();
-  else stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } });
+  else {
+    const revision = ++voiceGeneration;
+    const audio = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } });
+    if (revision !== voiceGeneration) {
+      audio.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    stream = audio;
+  }
   send({ type: 'voice', on: !!stream });
 }
 export async function syncVoice(people, muted) {
@@ -112,10 +147,10 @@ export async function syncVoice(people, muted) {
   for (const [id] of peers) if (!ids.includes(id)) drop(id);
   for (const id of ids) {
     if (!peers.has(id)) {
-      const pc = new RTCPeerConnection(),
+      const pc = new RTCPeerConnection({ iceServers }),
         audio = new Audio();
       peers.set(id, { pc, audio, queue: [] });
-      audio.volume = settings.voice / 100;
+      audio.volume = (settings.voice * settings.master) / 10000;
       audio.autoplay = true;
       pc.ontrack = (e) => (audio.srcObject = e.streams[0]);
       pc.onicecandidate = (e) => {
