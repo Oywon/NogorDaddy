@@ -4,7 +4,8 @@ Choose a unique name, colour and piece. Two to six players compete in fictional 
 
 ## Turn and match
 
-- Quick, Classic and Long last 10, 20 and 40 rounds. Custom supports 1–200 rounds, 500–50,000 starting taka, 0–5,000 salary and 10–180 seconds per decision. Zero rounds selects Survival. Auctions, trades and event draws can be turned off.
+- **দ্রুত ম্যাচ / Fast match** offers 3, 5 or 10 rounds or any whole number from 1 to 200. Bengali and English digits work. Each round includes one scheduled turn per active seat. Complete the last turn and settle all pending decisions before comparing wealth. Only the online host can change the limit. A change resets readiness and preserves other settings.
+- **মূল নিয়ম / Survival** runs until a single solvent player remains. Classic (the default) and Long last 20 and 40 rounds. Match settings support 500–50,000 starting taka, 0–5,000 salary and 10–180 seconds per decision. Zero rounds in advanced settings selects Survival. Auctions, trades and event draws can be turned off.
 - A random player opens. The first round follows lobby order from that seat. With three or more players, order reverses at each round boundary, so the last seat can play again. Two players alternate. Pieces always follow the same board path.
 - Roll two dice. Resolve the landing, make any available financial decisions, then end your turn. Only the indicated player acts. Pass the device when an auction or trade changes the decision maker.
 - On passing or landing on Start, receive salary less business upkeep. A paid station transfer gives no salary. A skip consumes the next scheduled turn.

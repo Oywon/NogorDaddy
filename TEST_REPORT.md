@@ -1,5 +1,11 @@
 # Nogorpoti release review
 
+## Fast match follow-up
+
+The updated Node suite passed 28 tests, including a one-round game in which the winner had less cash but higher net worth after improvements and a mortgage. Unlimited play continued into the next round. The browser suite verified preset selection, Bengali digits, invalid input, final-round labels and completion with bots. Two WebSocket players and a spectator saw the same host-selected two-round limit. Changing the limit cleared readiness and preserved the decision timer. See the [390px lobby](docs/fast-lobby.jpg) and [320px selector](docs/fast.jpg). The results below describe the preceding release.
+
+## Original upgrade
+
 Verified locally on Windows, Node 24.18.0, npm 11.16.0 and headless Chrome. The working tree included the in-progress upgrade on top of 25bded2. Its recorded baseline was ten passing engine tests. The resumed tree initially passed 21 tests. The release checks below include the additions since then.
 
 ## Commands and observations

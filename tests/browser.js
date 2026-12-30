@@ -69,9 +69,8 @@ try {
   await a.waitForSelector('.person');
   await click(a, 'config');
   await a.fill('#timer', '10');
-  await a.fill('#rounds', '2');
   await click(a, 'apply');
-  await wait(() => states.get(a)?.config.rounds === 2);
+  await wait(() => states.get(a)?.config.timer === 10);
   const code = states.get(a).code;
   await click(a, 'copy');
   assert.ok((await a.evaluate(() => navigator.clipboard.readText())).endsWith(code));
@@ -88,6 +87,17 @@ try {
   await click(c, 'pick:token:8');
   await wait(() => states.get(a).people[1]?.token === 8);
   assert.equal(await a.locator(sel('pick:token:8')).isDisabled(), true);
+  for (const guest of [c, watch]) assert.equal(await guest.locator(sel('fast')).count(), 0);
+  await click(c, 'ready');
+  await wait(() => states.get(a).people[1].ready);
+  await click(a, 'fast');
+  assert.match(await a.innerText('label[for="fastRounds"]'), /1–200/);
+  await a.fill('#fastRounds', '2');
+  await click(a, 'applyFast');
+  await wait(() => [a, c, watch].every((p) => states.get(p).config.rounds === 2));
+  assert.equal(states.get(a).config.timer, 10);
+  assert.equal(states.get(a).people[1].ready, false);
+  await c.waitForFunction(() => document.querySelector('.match-length').innerText.includes('2 rounds'));
   await click(a, 'ready');
   await click(c, 'ready');
   await click(a, 'start');
@@ -173,8 +183,10 @@ try {
   }
   assert.ok(raced && notices.includes('stale'));
   assert.equal(states.get(a).game.phase, 'over');
+  assert.equal(states.get(a).game.round, 2);
   await a.waitForSelector('dialog.results[open]');
   await c.waitForSelector('dialog.results[open]');
+  assert.match(await c.innerText('dialog.results'), /2 rounds/);
   console.log('Simultaneous action rejected, online results match, turns', states.get(a).game.rolls);
   await click(c, 'lobby');
   await a.waitForSelector('.person');

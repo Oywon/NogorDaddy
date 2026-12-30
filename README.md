@@ -31,6 +31,10 @@ The server creates its SQLite table on first use. No external database, account 
 
 ## Play
 
+[দ্রুত ম্যাচের লবি](docs/fast-lobby.jpg) · [Round picker](docs/fast.jpg)
+
+**Fast match (দ্রুত ম্যাচ)** is available in solo, local and online lobbies. Pick 3, 5 or 10 rounds or type a whole number from 1 to 200 in Bengali or English digits. Select **Set rounds**. The lobby shows the limit and the board marks the final round. The highest net worth wins after everyone has had their last scheduled turn. For unlimited play select **Survival (মূল নিয়ম)**. Classic and Long remain available under Settings. Only the host changes an online room's rules, and changing the limit clears ready checks.
+
 - **Solo and local.** Open the globe to switch languages. Choose a profile or edit a lobby seat. Add up to five opponents, choose each difficulty or mix humans and bots in local play. Use the mode button to change rounds, starting money, salary, timer, auctions, trades and events. For the basics, open How to play and try the interactive quiz.
 - **Private Node room.** Choose Create online room, enter a name, then copy the room code or invite link. Guests open the link or choose Join and enter the eight-character code. A full link and Bangla digits also work. Pick unique tokens and colours. Everyone marks Ready and the host selects Start. The host can add bots and remove seats in the lobby. Observers join via Spectate. A room supports 2–6 players and up to 18 total connections including spectators.
 - **On a phone.** Tap a tile or magnifying glass to inspect the board. Open Players for portfolios, trading, pause and voice. Tap a site in your portfolio to manage it. Open the 3D model in a property sheet to drag, rotate and zoom. Light graphics retains the illustration and disables the model.

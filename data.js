@@ -57,6 +57,7 @@ export const economy = {
   money: 5000,
   salary: 800,
   rounds: 20,
+  maxRounds: 200,
   timer: 45,
   tax: 350,
   fair: 220,
@@ -86,11 +87,12 @@ export const economy = {
   raises: [1, 1.7, 2.6, 3.7, 5, 7],
   inflation: 0.05,
 };
+export const quickRounds = [3, 5, 10];
 export const modes = [
-  ['দ্রুত|Quick', 10],
+  ...quickRounds.map((n) => ['দ্রুত ম্যাচ|Fast match', n]),
   ['ক্লাসিক|Classic', 20],
   ['দীর্ঘ|Long', 40],
-  ['টিকে থাকা|Survival', 0],
+  ['মূল নিয়ম|Survival', 0],
   ['নিজের মতো|Custom', -1],
 ];
 const sources = [

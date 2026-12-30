@@ -28,6 +28,11 @@ try {
   await shot('laptop', 1366, 768);
   await p.click('[data-do=local]');
   await shot('lobby');
+  await p.click('[data-do=fast]');
+  await shot('fast', 320, 568);
+  await p.click('[data-do="preset:5"]');
+  await p.click('[data-do=applyFast]');
+  await shot('fast-lobby', 390, 844);
   await p.click('[data-do=start]');
   await shot('board');
   await shot('phone', 390, 844);

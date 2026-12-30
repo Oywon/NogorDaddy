@@ -73,9 +73,10 @@ try {
   const code = await a.locator('.invite strong').innerText();
   assert.match(code, /^[0-9A-F]{8}$/);
   if (nodeSide === 'host') await a.waitForSelector('#shareStatus[data-status="ready"]');
-  await click(a, 'config');
-  await a.fill('#rounds', '1');
-  await click(a, 'apply');
+  await click(a, 'fast');
+  await a.fill('#fastRounds', '১');
+  await click(a, 'applyFast');
+  await a.waitForFunction(() => document.querySelector('.match-length b').innerText === '১ রাউন্ড');
   await a.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
   await click(a, 'copyCode');
   assert.equal(await a.inputValue('#link'), code);

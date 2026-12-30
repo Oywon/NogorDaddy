@@ -54,6 +54,11 @@ button:hover:not(:disabled) {
 button:active:not(:disabled) {
   transform: translateY(1px) scale(0.98);
 }
+/* Keep dialog targets still when they appear under the pointer. */
+dialog button:hover:not(:disabled),
+.still .paper button:hover:not(:disabled) {
+  transform: none;
+}
 button:disabled {
   cursor: default;
   opacity: 0.52;
@@ -355,6 +360,53 @@ dialog header {
 }
 .columns > div {
   min-width: 0;
+}
+.match-length {
+  margin-top: 18px;
+  border-top: 1px dashed var(--line);
+}
+.match-length p {
+  margin-top: 12px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.match-length b {
+  color: var(--green);
+}
+.match-length button,
+.fast-match .row button {
+  padding-inline: 5px;
+  min-height: 44px;
+  gap: 5px;
+}
+.fast-match .row {
+  margin: 16px 0;
+}
+.fast-match label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: bold;
+}
+#roundError {
+  color: #a82722;
+  font-weight: bold;
+}
+@media (max-width: 380px) {
+  .fast-match .row,
+  .match-length .row {
+    gap: 5px;
+  }
+  .fast-match .row button,
+  .match-length button {
+    font-size: 14px;
+  }
+  .match-length button svg {
+    width: 16px;
+  }
+  .lobby footer button {
+    padding-inline: 7px;
+    font-size: 15px;
+  }
 }
 .person {
   margin-bottom: 8px;
@@ -1573,6 +1625,24 @@ aside header [data-do='panel'],
   }
   .lobby {
     padding: 10px;
+  }
+  .lobby .paper header {
+    margin-bottom: 6px;
+    padding-bottom: 8px;
+  }
+  .lobby h3 {
+    margin: 8px 0 5px;
+    font-size: 18px;
+  }
+  .lobby .match-length {
+    margin-top: 12px;
+  }
+  .lobby .person {
+    padding-block: 4px;
+    min-height: 48px;
+  }
+  .lobby footer {
+    margin-top: 10px;
   }
   .player small {
     font-size: 11px;

@@ -15,6 +15,7 @@ Node 24.18.0 with npm 11.16.0. Production build succeeded outside the Windows sa
 - [x] Replayed 10,000 original games from Git and 40,000 current-policy games. Shuffling seats still exposed weak medium bots. Delaying construction to preserve cash improved results. Final data in test-output/{baseline,fair,mixed,difficulty}.json.
 - [x] Clean dependency install, production and static builds, Prettier, scoped TypeScript checks and all 26 Node tests passed. Five room integrations include a server process restart and two live WebSocket seats. Full browser suite and three cross-play modes passed. A focused repeat verified every die face, six pieces on Start and independent rotation and zoom for all 24 models. Repeated the full balance run.
 - [x] Rules, economy data, architecture, setup, asset credits, screenshots, CI definition and release matrix are in the repository. See TEST_REPORT.md for commands, limitations and follow-up verification.
-- [ ] Final Git handoff on feat/nogorpoti-complete-upgrade. Compare the published tip with the local SHA and report it separately. Do not deploy.
+- [x] Published c649590 on feat/nogorpoti-complete-upgrade. Remote tip verified and GitHub Actions passed. No deployment.
+- [x] Fast match follow-up. Added a lobby selector, round presets, Bengali and English digit input, final-round feedback and a net asset breakdown. Retained Classic, Long and unlimited Survival. Added score, input and synchronization regressions.
 
 Next validation after handoff should cover a real TURN service, remote browsers and a mid-range Android device. Retest the second opening position at six seats and review low-decision stretches with human players. Keep static and Node peers on the same protocol.

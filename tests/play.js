@@ -110,14 +110,26 @@ try {
   await click('lobby');
   await click('leave');
   await click('solo');
-  await click('config');
-  await p.fill('#rounds', '2');
-  await click('apply');
+  await click('survival');
+  assert.match(await p.innerText('.match-length'), /রাউন্ডের সীমা নেই/);
+  await click('fast');
+  await click('preset:3');
+  assert.equal(await p.inputValue('#fastRounds'), '৩');
+  for (const invalid of ['0', '২০১', '2.5', '']) {
+    await p.fill('#fastRounds', invalid);
+    await click('applyFast');
+    assert.equal(await p.getAttribute('#fastRounds', 'aria-invalid'), 'true');
+  }
+  await p.fill('#fastRounds', '২');
+  await p.press('#fastRounds', 'Enter');
+  assert.match(await p.innerText('.match-length'), /২ রাউন্ড/);
   await click('start');
+  assert.equal((await state()).config.rounds, 2);
   await click('act:roll');
   await click('act:buy');
   await click('act:end');
   await p.waitForFunction(() => JSON.parse(localStorage.getItem('nd-save')).g.round === 2);
+  assert.match(await p.innerText('.left header'), /শেষ রাউন্ড/);
   await click('act:roll');
   await click('act:buy');
   await click('act:end');

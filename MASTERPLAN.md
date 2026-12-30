@@ -10,7 +10,7 @@ Use the existing Node + browser JavaScript stack. Keep the match rules transport
 - [x] 17–24 Motion, audio, results, mobile, tutorial and save recovery
 - [x] 25–26 Local regression, simulation, browser, performance and visual review
 - [x] 27–28 Documentation, CI and release checks
-- [ ] 29–30 Verify the published branch and record the SHA in the handoff
+- [x] 29–30 Verified the published branch and reported c649590 in the handoff
 
 These checks track completed work within each phase. See [the release matrix](TEST_REPORT.md) for partial requirements and external tests still outstanding.
 

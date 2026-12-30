@@ -23,6 +23,39 @@ const create = (config = {}, n = 2, r = 0) =>
     () => r,
   );
 const doOp = (g, op, more = {}) => act(g, actor(g), { op, ...more }, () => 0);
+test('round limit waits for the last turn, then counts property, improvements and mortgage principal', () => {
+  const g = create({ rounds: 1, auctions: false });
+  doOp(g, 'roll');
+  doOp(g, 'buy');
+  doOp(g, 'upgrade', { tile: 2 });
+  doOp(g, 'mortgage', { tile: 2 });
+  doOp(g, 'end');
+  assert.equal(g.phase, 'roll');
+  assert.equal(g.turn, 1);
+  assert.equal(worth(g, 0), g.config.money);
+  // The second player pays the bank for traffic after landing at the jam.
+  g.players[1].pos = 18;
+  doOp(g, 'roll');
+  doOp(g, 'pay');
+  assert.ok(g.players[1].cash > g.players[0].cash);
+  assert.equal(g.phase, 'end');
+  doOp(g, 'end');
+  assert.equal(g.phase, 'over');
+  assert.equal(g.round, 1);
+  assert.deepEqual(g.winners, [0]);
+  assert.throws(() => doOp(g, 'roll'));
+});
+test('unlimited play continues after a full round and invalid limits are rejected', () => {
+  const g = create({ rounds: 0, auctions: false });
+  for (let i = 0; i < 2; i++) {
+    doOp(g, 'roll');
+    doOp(g, 'auction');
+    doOp(g, 'end');
+  }
+  assert.equal(g.phase, 'roll');
+  assert.equal(g.round, 2);
+  for (const rounds of [-1, 201, 1.5, '5']) assert.throws(() => settings({ rounds }));
+});
 test('landing probabilities match all 36 dice pairs at every position', () => {
   for (const t of board) {
     const counts = Array(40).fill(0);

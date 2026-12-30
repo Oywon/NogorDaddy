@@ -8,7 +8,7 @@ export function settings(input = {}) {
   for (const [key, min, max] of [
     ['money', 500, 50000],
     ['salary', 0, 5000],
-    ['rounds', 0, 200],
+    ['rounds', 0, e.maxRounds],
     ['timer', 10, 180],
   ]) {
     const value = input[key] ?? e[key];

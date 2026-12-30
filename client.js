@@ -62,6 +62,7 @@ import {
   levels,
   economy as E,
   modes,
+  quickRounds,
   food,
   foodArt,
   decks,
@@ -588,6 +589,87 @@ function person(p, i) {
     '</div>'
   );
 }
+const roundCount = (n) => num(n) + ' ' + tr(n === 1 ? 'রাউন্ড|round' : 'রাউন্ড|rounds');
+const roundRange = () => num(1) + '–' + num(E.maxRounds);
+const winRule =
+  'নগদ ও সম্পদের মূল্য যোগ করে ঋণ বাদ দিন। যার মোট বেশি, সে জিতবে।|Highest net worth wins. Add cash and assets, then subtract debts.';
+function matchLength() {
+  const rounds = config.rounds;
+  const editable = !online() || host();
+  const fixedMode = rounds > 0 && !quickRounds.includes(rounds) && modes.find(([, n]) => n === rounds);
+  return (
+    '<section class="match-length">' +
+    '<h3>' +
+    tr('খেলার ধরন|Match format') +
+    (fixedMode ? ' · ' + tr(fixedMode[0]) : '') +
+    '</h3>' +
+    (editable
+      ? '<div class="row">' +
+        btn('survival', 'মূল নিয়ম|Survival', Trophy, !rounds ? 'primary' : '') +
+        btn('fast', 'দ্রুত ম্যাচ|Fast match', FastForward, rounds && !fixedMode ? 'primary' : '') +
+        '</div>'
+      : '') +
+    '<p role="status"><b>' +
+    (rounds ? roundCount(rounds) : tr('রাউন্ডের সীমা নেই|Unlimited rounds')) +
+    '</b> · ' +
+    tr(
+      rounds
+        ? 'নিট সম্পদ সবচেয়ে বেশি হলে জয়।|Highest net worth wins.'
+        : 'শেষ পর্যন্ত যিনি টিকে থাকবেন, তিনিই জিতবেন।|Last player standing wins.',
+    ) +
+    '</p></section>'
+  );
+}
+function fastMatch() {
+  const rounds = config.rounds && config.rounds !== E.rounds ? config.rounds : 5;
+  modal(
+    'দ্রুত ম্যাচ|Fast match',
+    '<p>' +
+      tr('সবাই একবার করে পালা পেলে এক রাউন্ড শেষ হয়।|One round gives each player a turn.') +
+      '</p>' +
+      '<div class="row">' +
+      quickRounds.map((n) => btn('preset:' + n, roundCount(n))).join('') +
+      '</div>' +
+      '<label for="fastRounds">' +
+      tr('মোট রাউন্ড|Total rounds') +
+      ' (' +
+      roundRange() +
+      ')</label>' +
+      input('fastRounds', num(rounds), '', 'inputmode="numeric" required aria-describedby="roundError"') +
+      '<div id="roundError" role="alert"></div>' +
+      '<p>' +
+      tr(winRule) +
+      '</p>' +
+      btn('applyFast', 'রাউন্ড ঠিক করুন|Set rounds', Check, 'primary wide'),
+    'fast-match',
+  );
+  highlightPreset();
+}
+function readRounds() {
+  const raw = $('#fastRounds')
+    .value.trim()
+    .replace(/[০-৯]/g, (d) => '০১২৩৪৫৬৭৮৯'.indexOf(d));
+  return /^\d+$/.test(raw) ? Number(raw) : NaN;
+}
+function highlightPreset() {
+  const rounds = readRounds();
+  popup.querySelectorAll('[data-do^="preset:"]').forEach((button) => {
+    const selected = button.dataset.do === 'preset:' + rounds;
+    button.classList.toggle('yellow', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
+  $('#roundError').textContent = '';
+  $('#fastRounds').removeAttribute('aria-invalid');
+}
+function applyConfig(cfg) {
+  if (screen !== 'lobby' || (online() && !host())) return;
+  if (online()) post({ type: 'settings', config: cfg });
+  else {
+    config = cfg;
+    render();
+  }
+  popup.close();
+}
 function configFields() {
   const cfg = online() ? room.config : config;
   const modeVal = modes.some((a) => a[1] === cfg.rounds) ? cfg.rounds : -1;
@@ -597,14 +679,14 @@ function configFields() {
       'খেলার ধরন|Match',
       select(
         'roundMode',
-        modes.map(([label, n]) => [n, label + (n > 0 ? ' · ' + num(n) : '')]),
+        modes.map(([label, n]) => [n, tr(label) + (n > 0 ? ' · ' + num(n) : '')]),
         modeVal,
       ),
     ) +
     [
       ['money', 'শুরুতে ৳|Cash ৳', 500, 50000],
       ['salary', 'বেতন ৳|Salary ৳', 0, 5000],
-      ['rounds', 'রাউন্ড (০ = টিকে থাকা)|Rounds (0 = survival)', 0, 200],
+      ['rounds', 'রাউন্ড (০ = মূল নিয়ম)|Rounds (0 = survival)', 0, E.maxRounds],
       ['timer', 'সময় (সেকেন্ড)|Seconds', 10, 180],
     ]
       .map(([key, label, min, max]) =>
@@ -772,14 +854,11 @@ function lobby() {
           ) +
           '</small>'
         : '<small>' + tr('দর্শক|Spectators') + ' ' + num(room.people.length - list.length) + '</small>') +
+    matchLength() +
     '</div><div>' +
     profile +
     '</div></div><footer>' +
-    btn(
-      'config',
-      tr(modes.find((m) => m[1] === config.rounds)?.[0] || modes[4][0]) + ' · ' + tk(config.money),
-      Settings,
-    ) +
+    btn('config', tr('সেটিংস|Settings') + ' · ' + tk(config.money), Settings) +
     (online() && !observer()
       ? btn('ready', p.ready ? 'প্রস্তুত ✓|Ready ✓' : 'প্রস্তুত হোন|Ready', Check, p.ready ? 'primary' : '')
       : '') +
@@ -1203,6 +1282,11 @@ function match() {
     id = localId(),
     assets = owned(g, id),
     latest = latestEvent(g.log[0]);
+  const progress =
+    (config.rounds === g.round ? tr('শেষ রাউন্ড|Final round') : tr('রাউন্ড|Round')) +
+    ' ' +
+    num(g.round) +
+    (config.rounds ? ' / ' + num(config.rounds) : '');
   app.innerHTML =
     '<div class="table ' +
     (panel ? 'show-' + panel : '') +
@@ -1217,10 +1301,7 @@ function match() {
         btn('copy', 'আমন্ত্রণ|Invite', Users)
       : '<b>' + tr(mode === 'solo' ? 'একক খেলা|Solo' : 'স্থানীয় খেলা|Local') + '</b>') +
     '<small>' +
-    tr('রাউন্ড|Round') +
-    ' ' +
-    num(g.round) +
-    (config.rounds ? ' / ' + num(config.rounds) : '') +
+    progress +
     '</small></div>' +
     circle('panel', X, 'বন্ধ|Close') +
     '</header><div class="tabs">' +
@@ -1249,10 +1330,7 @@ function match() {
     '<div class="phonehead"><div>' +
     logo() +
     '<b>' +
-    tr('রাউন্ড|Round') +
-    ' ' +
-    num(g.round) +
-    (config.rounds ? ' / ' + num(config.rounds) : '') +
+    progress +
     '</b></div><div class="phoneplayers">' +
     g.players
       .map(
@@ -1824,6 +1902,10 @@ function result() {
       '<strong>' +
       tk(worth(g, winner.id)) +
       '</strong></div><p>' +
+      (players.filter((p) => !p.out).length === 1
+        ? tr('শেষ পর্যন্ত টিকে থেকে জয়|Last player standing')
+        : roundCount(g.round) + ' · ' + tr('সর্বোচ্চ নিট সম্পদ|Highest net worth')) +
+      '</p><p>' +
       num(minutes) +
       ' ' +
       tr('মিনিট|minutes') +
@@ -1851,6 +1933,10 @@ function result() {
             tr('নগদ|Cash') +
             ' ' +
             tk(p.cash) +
+            ' · ' +
+            tr('ঋণ বাদে সম্পদ|Net assets') +
+            ' ' +
+            tk(worth(g, p.id) - p.cash) +
             ' · ' +
             tr('জায়গা|Sites') +
             ' ' +
@@ -2278,6 +2364,8 @@ function preferencesChanged() {
 }
 document.addEventListener('input', (e) => {
   const { id, value, checked } = e.target;
+  if (id === 'fastRounds') highlightPreset();
+  if (id === 'rounds') $('#roundMode').value = modes.some(([, n]) => n === Number(value)) ? value : '-1';
   if (id === 'code' || id === 'nick') {
     $('#connectStatus').textContent = '';
     if (id === 'code' && !e.isComposing) {
@@ -2317,6 +2405,11 @@ document.addEventListener('change', (e) => {
   if (id === 'nickname' && online() && value.trim() !== me().name) changePlayer({ name: value.trim() });
 });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing && e.target.id === 'fastRounds') {
+    e.preventDefault();
+    popup.querySelector('[data-do="applyFast"]').click();
+    return;
+  }
   if (e.key === 'Enter' && !e.isComposing && ['nick', 'code'].includes(e.target.id)) {
     e.preventDefault();
     if (e.target.id === 'nick' && $('#code') && !$('#code').value) $('#code').focus();
@@ -2490,6 +2583,30 @@ document.addEventListener('click', async (e) => {
         editing = Math.min(editing, players.length - 1);
         render();
         break;
+      case 'survival':
+        if (config.rounds) applyConfig(settings({ ...config, rounds: 0 }));
+        break;
+      case 'fast':
+        fastMatch();
+        break;
+      case 'preset':
+        $('#fastRounds').value = num(n);
+        highlightPreset();
+        break;
+      case 'applyFast': {
+        const rounds = readRounds();
+        if (!Number.isSafeInteger(rounds) || rounds < 1 || rounds > E.maxRounds) {
+          $('#roundError').textContent = tr(
+            roundRange() + ' এর মধ্যে পূর্ণসংখ্যা লিখুন।|Enter a whole number from ' + roundRange() + '.',
+          );
+          $('#fastRounds').setAttribute('aria-invalid', 'true');
+          $('#fastRounds').focus();
+          break;
+        }
+        if (rounds === config.rounds) popup.close();
+        else applyConfig(settings({ ...config, rounds }));
+        break;
+      }
       case 'config':
         modal(
           'খেলার নিয়মাবলি|Match settings',
@@ -2498,13 +2615,7 @@ document.addEventListener('click', async (e) => {
         if (online() && !host()) popup.querySelectorAll('input,select').forEach((el) => (el.disabled = true));
         break;
       case 'apply': {
-        const cfg = readConfig();
-        if (online()) post({ type: 'settings', config: cfg });
-        else {
-          config = cfg;
-          render();
-        }
-        popup.close();
+        applyConfig(readConfig());
         break;
       }
       case 'ready':
